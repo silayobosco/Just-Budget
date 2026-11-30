@@ -838,7 +838,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                   },
                 ]}
               >
-                {activeMode === 'pick' ? 'Expenses' : 'Expense Budgets'}
+                {activeMode === 'pick' ? 'Out ↗' : 'Out ↗ Budgets'}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -854,7 +854,7 @@ export const CategoryManagerModal: React.FC<CategoryManagerModalProps> = ({
                   },
                 ]}
               >
-                {activeMode === 'pick' ? 'Income' : 'Income Sources'}
+                {activeMode === 'pick' ? 'In ↙' : 'In ↙ Sources'}
               </Text>
             </TouchableOpacity>
           </View>

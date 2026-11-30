@@ -237,6 +237,7 @@ export const DEFAULT_EXPENSE_CATEGORIES: {
   type: 'expense';
   icon: string;
   color: string;
+  exclude_from_analytics?: number;
   subs: string[];
 }[] = [
   {
@@ -317,14 +318,23 @@ export const DEFAULT_EXPENSE_CATEGORIES: {
       'Licenses & Taxes',
     ],
   },
+  {
+    id: 'cat-loans-out',
+    name: 'Loans',
+    type: 'expense',
+    icon: 'handshake-outline',
+    color: '#4F46E5',
+    exclude_from_analytics: 1,
+    subs: ['Lent Out', 'Debt Repaid', 'Split Settled'],
+  },
 ];
 
 export const ensureDefaultExpenseCategories = (db: SQLite.SQLiteDatabase) => {
   try {
     for (const cat of DEFAULT_EXPENSE_CATEGORIES) {
       db.runSync(
-        `INSERT OR IGNORE INTO categories (id, name, type, icon, color, is_default) VALUES (?, ?, ?, ?, ?, 1)`,
-        [cat.id, cat.name, cat.type, cat.icon, cat.color]
+        `INSERT OR IGNORE INTO categories (id, name, type, icon, color, is_default, exclude_from_analytics) VALUES (?, ?, ?, ?, ?, 1, ?)`,
+        [cat.id, cat.name, cat.type, cat.icon, cat.color, cat.exclude_from_analytics ?? 0]
       );
 
       // Keep default Gifts & Contributions name in sync
@@ -373,6 +383,7 @@ export const DEFAULT_INCOME_CATEGORIES: {
   type: 'income';
   icon: string;
   color: string;
+  exclude_from_analytics?: number;
   subs: string[];
 }[] = [
   {
@@ -415,6 +426,15 @@ export const DEFAULT_INCOME_CATEGORIES: {
     color: '#8B5CF6',
     subs: ['Product Sales', 'Services & Freelance', 'Consulting', 'Royalties'],
   },
+  {
+    id: 'cat-loans-in',
+    name: 'Loans',
+    type: 'income',
+    icon: 'handshake-outline',
+    color: '#10B981',
+    exclude_from_analytics: 1,
+    subs: ['Borrowed', 'Loan Collected', 'Split Received'],
+  },
 ];
 
 export const ensureDefaultWallets = (db: SQLite.SQLiteDatabase, currency: string = 'TZS') => {
@@ -445,8 +465,8 @@ export const ensureDefaultIncomeCategories = (db: SQLite.SQLiteDatabase) => {
 
     for (const cat of DEFAULT_INCOME_CATEGORIES) {
       db.runSync(
-        `INSERT OR IGNORE INTO categories (id, name, type, icon, color, is_default) VALUES (?, ?, ?, ?, ?, 1)`,
-        [cat.id, cat.name, cat.type, cat.icon, cat.color]
+        `INSERT OR IGNORE INTO categories (id, name, type, icon, color, is_default, exclude_from_analytics) VALUES (?, ?, ?, ?, ?, 1, ?)`,
+        [cat.id, cat.name, cat.type, cat.icon, cat.color, cat.exclude_from_analytics ?? 0]
       );
       for (let i = 0; i < cat.subs.length; i++) {
         const subId = `${cat.id}-sub-${i + 1}`;

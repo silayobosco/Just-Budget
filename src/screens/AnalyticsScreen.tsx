@@ -3544,7 +3544,7 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
           ]}
           onPress={() => handleOpenAddFlow('expense')}
           activeOpacity={0.85}
-          accessibilityLabel="Record Expense"
+          accessibilityLabel="Record Out"
         >
           <View style={styles.fabRecordBtnContent}>
             <View style={styles.fabRecordHeaderRow}>
@@ -3553,7 +3553,7 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
                 style={[styles.fabRecordBtnTitle, { color: theme.onErrorContainer }]}
                 numberOfLines={1}
               >
-                Record Expense
+                Record Out ↗
               </Text>
             </View>
             <View
@@ -3594,7 +3594,7 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
           ]}
           onPress={() => handleOpenAddFlow('income')}
           activeOpacity={0.85}
-          accessibilityLabel="Record Income"
+          accessibilityLabel="Record In"
         >
           <View style={styles.fabRecordBtnContent}>
             <View style={styles.fabRecordHeaderRow}>
@@ -3603,7 +3603,7 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
                 style={[styles.fabRecordBtnTitle, { color: theme.onSuccessContainer }]}
                 numberOfLines={1}
               >
-                Record Income
+                Record In ↙
               </Text>
             </View>
             <View

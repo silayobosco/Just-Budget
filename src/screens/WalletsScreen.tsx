@@ -158,7 +158,11 @@ export const WalletsScreen: React.FC = () => {
   const walletTransactions = useMemo(() => {
     if (!currentSelectedWallet) return [];
     return transactions
-      .filter((t) => t.wallet_id === currentSelectedWallet.id || t.to_wallet_id === currentSelectedWallet.id)
+      .filter(
+        (t) =>
+          t.is_paid !== false &&
+          (t.wallet_id === currentSelectedWallet.id || t.to_wallet_id === currentSelectedWallet.id)
+      )
       .sort((a, b) => {
         if (a.date !== b.date) return b.date.localeCompare(a.date);
         const timeA = a.time || '';

@@ -343,6 +343,7 @@ export const DebtsModal: React.FC<DebtsModalProps> = ({ visible, onClose, embedd
     await addTransaction({
       wallet_id: targetWalletId,
       type: debt.type === 'lent' ? 'income' : 'expense',
+      category_id: debt.type === 'lent' ? 'cat-loans-in' : 'cat-loans-out',
       amount: paidAmt,
       currency: curr,
       date: new Date().toISOString().slice(0, 10),

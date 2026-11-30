@@ -313,8 +313,8 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
     : isTransfer
       ? { label: 'Transfer', icon: 'swap-horizontal', color: theme.primary, container: theme.primaryContainer }
       : isExpense
-        ? { label: 'Expense', icon: 'arrow-up-circle', color: theme.error, container: theme.errorContainer }
-        : { label: 'Income', icon: 'arrow-down-circle', color: theme.success, container: theme.successContainer };
+        ? { label: 'Out ↗', icon: 'arrow-up-circle', color: theme.error, container: theme.errorContainer }
+        : { label: 'In ↙', icon: 'arrow-down-circle', color: theme.success, container: theme.successContainer };
 
   const renderSlot = (slot: FormSlotKey) => {
     switch (slot) {
@@ -427,14 +427,14 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
                 [
                   {
                     key: 'expense',
-                    label: 'Expense',
+                    label: 'Out ↗',
                     icon: 'arrow-up-circle',
                     color: theme.error,
                     container: theme.errorContainer,
                   },
                   {
                     key: 'income',
-                    label: 'Income',
+                    label: 'In ↙',
                     icon: 'arrow-down-circle',
                     color: theme.success,
                     container: theme.successContainer,
@@ -605,8 +605,8 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
                   : isTransfer
                     ? 'Save Transfer'
                     : isExpense
-                      ? 'Save Expense'
-                      : 'Save Income'}
+                      ? 'Save Out'
+                      : 'Save In'}
             </Text>
           </TouchableOpacity>
         </View>

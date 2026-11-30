@@ -740,6 +740,7 @@ export function useTransactionForm({
               amount: parsed,
               wallet_id: walletIdForIou,
               type: settleTxType,
+              category_id: targetDebt.type === 'lent' ? 'cat-loans-in' : 'cat-loans-out',
               currency,
               date: dateStr,
               time: timeStr,

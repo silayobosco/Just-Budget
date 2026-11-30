@@ -1388,8 +1388,8 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
 
                 {(
                   [
-                    { key: 'expense', label: 'Expense' },
-                    { key: 'income', label: 'Income' },
+                    { key: 'expense', label: 'Out ↗' },
+                    { key: 'income', label: 'In ↙' },
                     { key: 'transfer', label: 'Transfer' },
                     { key: 'loans', label: 'Loans' },
                   ] as const
@@ -2556,7 +2556,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
           ]}
           onPress={() => handleOpenAddFlow('expense')}
           activeOpacity={0.85}
-          accessibilityLabel="Record Expense"
+          accessibilityLabel="Record Out"
         >
           <View style={styles.fabRecordBtnContent}>
             <View style={styles.fabRecordHeaderRow}>
@@ -2565,7 +2565,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
                 style={[styles.fabRecordBtnTitle, { color: theme.onErrorContainer }]}
                 numberOfLines={1}
               >
-                Record Expense
+                Record Out ↗
               </Text>
             </View>
             <View
@@ -2606,7 +2606,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
           ]}
           onPress={() => handleOpenAddFlow('income')}
           activeOpacity={0.85}
-          accessibilityLabel="Record Income"
+          accessibilityLabel="Record In"
         >
           <View style={styles.fabRecordBtnContent}>
             <View style={styles.fabRecordHeaderRow}>
@@ -2615,7 +2615,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
                 style={[styles.fabRecordBtnTitle, { color: theme.onSuccessContainer }]}
                 numberOfLines={1}
               >
-                Record Income
+                Record In ↙
               </Text>
             </View>
             <View

@@ -1755,7 +1755,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             handleOpenKeypad('expense');
           }}
           activeOpacity={0.85}
-          accessibilityLabel="Record Expense"
+          accessibilityLabel="Record Out"
         >
           <View style={styles.fabRecordBtnContent}>
             <View style={styles.fabRecordHeaderRow}>
@@ -1764,7 +1764,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 style={[styles.fabRecordBtnTitle, { color: theme.onErrorContainer }]}
                 numberOfLines={1}
               >
-                Record Expense
+                Record Out ↗
               </Text>
             </View>
             <View
@@ -1808,7 +1808,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             handleOpenKeypad('income');
           }}
           activeOpacity={0.85}
-          accessibilityLabel="Record Income"
+          accessibilityLabel="Record In"
         >
           <View style={styles.fabRecordBtnContent}>
             <View style={styles.fabRecordHeaderRow}>
@@ -1817,7 +1817,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 style={[styles.fabRecordBtnTitle, { color: theme.onSuccessContainer }]}
                 numberOfLines={1}
               >
-                Record Income
+                Record In ↙
               </Text>
             </View>
             <View
@@ -1994,8 +1994,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
               <View style={[styles.keypadTypeToggle, { backgroundColor: theme.pillBg }]}>
                 {(
                   [
-                    { key: 'expense', label: 'Expense', color: theme.error },
-                    { key: 'income', label: 'Income', color: theme.success },
+                    { key: 'expense', label: 'Out ↗', color: theme.error },
+                    { key: 'income', label: 'In ↙', color: theme.success },
                   ] as const
                 ).map((t) => {
                   const active = keypadType === t.key;
@@ -2148,7 +2148,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
               onPress={() => handleOpenRecordFlow(keypadType)}
               activeOpacity={0.85}
             >
-              <Text style={styles.keypadContinueText}>Continue â€¢ {keypadType === 'expense' ? 'Expense' : 'Income'}</Text>
+              <Text style={styles.keypadContinueText}>Continue â€¢ {keypadType === 'expense' ? 'Out ↗' : 'In ↙'}</Text>
               <MaterialCommunityIcons name="arrow-right" size={18} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
