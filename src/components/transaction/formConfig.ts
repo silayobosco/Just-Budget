@@ -1,6 +1,6 @@
 export type FormKind = 'expense' | 'income' | 'transfer' | 'loan';
 
-export type FormSlotKey = 'amount' | 'fee' | 'who' | 'wallet' | 'what' | 'when' | 'more';
+export type FormSlotKey = 'amount' | 'fee' | 'who' | 'wallet' | 'what' | 'when' | 'splitSettle' | 'more';
 
 export type ExpensePaidBy = 'wallet' | 'borrowed_full' | 'borrowed_partial';
 
@@ -13,10 +13,10 @@ export type ActiveSheet = 'category' | 'wallet' | 'iou' | null;
  * inapplicable slots are omitted for that formKind.
  */
 export const FORM_FIELDS: Record<FormKind, readonly FormSlotKey[]> = {
-  expense: ['amount', 'who', 'wallet', 'what', 'when', 'more'],
-  income: ['amount', 'who', 'wallet', 'what', 'when', 'more'],
-  transfer: ['amount', 'wallet', 'when', 'more'],
-  loan: ['amount', 'who', 'wallet', 'what', 'when', 'more'],
+  expense: ['who', 'wallet', 'what', 'amount', 'when', 'splitSettle', 'more'],
+  income: ['wallet', 'what', 'amount', 'when', 'splitSettle', 'more'],
+  transfer: ['wallet', 'amount', 'when', 'more'],
+  loan: ['who', 'wallet', 'what', 'amount', 'when', 'more'],
 };
 
 export interface ValidationContext {

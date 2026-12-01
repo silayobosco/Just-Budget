@@ -119,82 +119,7 @@ export const WhoField: React.FC<WhoFieldProps> = ({
           })}
         </View>
 
-        {expenseSource === 'wallet' ? (
-          <View style={{ marginTop: 4, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.divider }}>
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleTextCol}>
-                <View style={styles.labelWithIcon}>
-                  <MaterialCommunityIcons name="account-group-outline" size={18} color={theme.primary} />
-                  <Text style={[styles.toggleTitle, { color: theme.onSurface }]}>Split Expense</Text>
-                </View>
-                <Text style={[styles.toggleSubtitle, { color: theme.onSurfaceVariant }]}>
-                  Automatically create loans for other people's shares
-                </Text>
-              </View>
-              <Switch
-                value={splitEnabled}
-                onValueChange={(val) => {
-                  animateLayout();
-                  setSplitEnabled(val);
-                  if (val) setActiveSheet('iou');
-                  else if (activeSheet === 'iou') setActiveSheet(null);
-                }}
-                trackColor={{ false: theme.outlineVariant, true: theme.primaryContainer }}
-                thumbColor={splitEnabled ? theme.primary : '#f4f3f4'}
-              />
-            </View>
-
-            {isEditing && existingLinkedDebts.length > 0 && (
-              <View
-                style={{
-                  marginTop: 10,
-                  padding: 10,
-                  borderRadius: M3Shape.small,
-                  backgroundColor: theme.pillBg,
-                  gap: 4,
-                }}
-              >
-                <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.onSurfaceVariant }}>
-                  EXISTING LOANS FROM THIS EXPENSE
-                </Text>
-                {existingLinkedDebts.map((d) => (
-                  <Text key={d.id} style={{ fontSize: 12.5, fontWeight: '700', color: theme.onSurface }}>
-                    • {d.person_name}: {formatCurrency(d.amount, d.currency || currency)} ({d.status})
-                  </Text>
-                ))}
-              </View>
-            )}
-
-            {splitEnabled && (
-              <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.divider, gap: 8 }}>
-                <TouchableOpacity
-                  style={styles.accordionHeader}
-                  onPress={() => {
-                    animateLayout();
-                    const next = activeSheet === 'iou' ? null : 'iou';
-                    if (next) Keyboard.dismiss();
-                    setActiveSheet(next);
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>
-                    {splitPeople.length > 0
-                      ? `SPLIT WITH: ${splitPeople.map((p) => p.name).join(', ')}`
-                      : 'PEOPLE / SPLIT'}
-                  </Text>
-                  <MaterialCommunityIcons
-                    name={activeSheet === 'iou' ? 'chevron-up' : 'chevron-down'}
-                    size={20}
-                    color={theme.onSurfaceVariant}
-                  />
-                </TouchableOpacity>
-                {activeSheet === 'iou' && (
-                  <PeopleSplitEditor form={form} theme={theme} forExpense={true} />
-                )}
-              </View>
-            )}
-          </View>
-        ) : (
+        {expenseSource !== 'wallet' && (
           <View style={{ marginTop: 4, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.divider, gap: 8 }}>
             <TouchableOpacity
               style={styles.accordionHeader}
@@ -227,238 +152,11 @@ export const WhoField: React.FC<WhoFieldProps> = ({
             )}
           </View>
         )}
-
-        {/* Settle Borrowed Loan (when paying back someone you owe in cash) */}
-        {expenseSource === 'wallet' && !splitEnabled && openBorrowedDebts.length > 0 && (
-          <View style={{ marginTop: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.divider }}>
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleTextCol}>
-                <View style={styles.labelWithIcon}>
-                  <MaterialCommunityIcons name="handshake-outline" size={18} color={theme.error} />
-                  <Text style={[styles.toggleTitle, { color: theme.onSurface }]}>Settle Borrowed Loan</Text>
-                </View>
-                <Text style={[styles.toggleSubtitle, { color: theme.onSurfaceVariant }]}>
-                  Apply this expense to repay an open loan you owe
-                </Text>
-              </View>
-              <Switch
-                value={settleIouEnabled}
-                onValueChange={(val) => {
-                  setSettleIouEnabled(val);
-                  if (val && !selectedDebtId && openBorrowedDebts.length === 1) {
-                    const only = openBorrowedDebts[0];
-                    setSelectedDebtId(only.id);
-                    const cur = parseCleanNumber(amountStr);
-                    if (isNaN(cur) || cur <= 0) {
-                      const rem = Math.max(0, only.amount - (only.paid_amount || 0));
-                      setAmountStr(formatTypingNumber(rem.toString()));
-                    }
-                  }
-                }}
-                trackColor={{ false: theme.outlineVariant, true: theme.errorContainer }}
-                thumbColor={settleIouEnabled ? theme.error : '#f4f3f4'}
-              />
-            </View>
-
-            {settleIouEnabled && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 8, marginTop: 10 }}
-              >
-                {openBorrowedDebts.map((d) => {
-                  const rem = Math.max(0, d.amount - (d.paid_amount || 0));
-                  const selected = selectedDebtId === d.id;
-                  return (
-                    <TouchableOpacity
-                      key={d.id}
-                      style={{
-                        paddingHorizontal: 12,
-                        paddingVertical: 8,
-                        borderRadius: M3Shape.medium,
-                        borderWidth: 1,
-                        backgroundColor: selected ? theme.errorContainer : theme.pillBg,
-                        borderColor: selected ? theme.error : theme.divider,
-                      }}
-                      onPress={() => {
-                        setSelectedDebtId(d.id);
-                        const cur = parseCleanNumber(amountStr);
-                        if (isNaN(cur) || cur <= 0) {
-                          setAmountStr(formatTypingNumber(rem.toString()));
-                        }
-                      }}
-                    >
-                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: selected ? theme.onErrorContainer : theme.onSurface }}>
-                        {d.person_name}
-                      </Text>
-                      <Text style={{ fontSize: 11, fontWeight: '600', color: selected ? theme.onErrorContainer : theme.onSurfaceVariant }}>
-                        {formatCurrency(rem, d.currency || currency)} • {d.date}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            )}
-          </View>
-        )}
       </View>
     );
   }
 
-  // 2. INCOME: Settle an open loan (optional)
-  if (formKind === 'income') {
-    return (
-      <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.divider }]}>
-        <View style={styles.toggleRow}>
-          <View style={styles.toggleTextCol}>
-            <View style={styles.labelWithIcon}>
-              <MaterialCommunityIcons name="handshake-outline" size={18} color={theme.success} />
-              <Text style={[styles.toggleTitle, { color: theme.onSurface }]}>Settle Open Loan</Text>
-            </View>
-            <Text style={[styles.toggleSubtitle, { color: theme.onSurfaceVariant }]}>
-              Apply this income to an open loan someone owes you
-            </Text>
-          </View>
-          <Switch
-            value={settleIouEnabled}
-            onValueChange={(val) => {
-              setSettleIouEnabled(val);
-              if (val && !selectedDebtId && openLentDebts.length === 1) {
-                const only = openLentDebts[0];
-                setSelectedDebtId(only.id);
-                const cur = parseCleanNumber(amountStr);
-                if (isNaN(cur) || cur <= 0) {
-                  const rem = Math.max(0, only.amount - (only.paid_amount || 0));
-                  setAmountStr(formatTypingNumber(rem.toString()));
-                }
-              }
-            }}
-            trackColor={{ false: theme.outlineVariant, true: theme.successContainer }}
-            thumbColor={settleIouEnabled ? theme.success : '#f4f3f4'}
-          />
-        </View>
-
-        {isEditing && existingTxSettlements.length > 0 && (
-          <View
-            style={{
-              marginTop: 10,
-              padding: 10,
-              borderRadius: M3Shape.small,
-              backgroundColor: theme.successContainer,
-              gap: 6,
-            }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.onSuccessContainer }}>
-                SETTLED LOAN(S) LINKED TO THIS TRANSACTION
-              </Text>
-              <TouchableOpacity
-                style={{
-                  paddingHorizontal: 10,
-                  paddingVertical: 4,
-                  borderRadius: 12,
-                  backgroundColor: theme.errorContainer,
-                }}
-                onPress={() => {
-                  if (!initialTransactionId) return;
-                  Alert.alert(
-                    'Undo Loan Settlement?',
-                    'This will restore the settled debt balance back to open and remove any overpayment credit created from this transaction.',
-                    [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Undo',
-                        style: 'destructive',
-                        onPress: () => undoTransactionDebtSettlements(initialTransactionId),
-                      },
-                    ]
-                  );
-                }}
-              >
-                <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.onErrorContainer }}>
-                  Undo
-                </Text>
-              </TouchableOpacity>
-            </View>
-            {existingTxSettlements.map((s) => (
-              <Text key={s.id} style={{ fontSize: 12.5, fontWeight: '700', color: theme.onSuccessContainer }}>
-                • Settled {s.person_name}'s {formatCurrency(s.applied_amount, s.currency || currency)} debt
-                {s.excess_amount > 0.009
-                  ? ` (exceeded ${formatCurrency(s.excess_amount, s.currency || currency)} • ${
-                      s.excess_mode === 'credit' ? 'Credit' : 'Tip'
-                    })`
-                  : ''}
-              </Text>
-            ))}
-          </View>
-        )}
-
-        {settleIouEnabled &&
-          (openLentDebts.length === 0 ? (
-            <Text style={{ fontSize: 12.5, color: theme.onSurfaceVariant, marginTop: 10 }}>
-              No open loans owed to you yet.
-            </Text>
-          ) : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{
-                gap: 8,
-                marginTop: 12,
-                paddingTop: 10,
-                borderTopWidth: 1,
-                borderTopColor: theme.divider,
-              }}
-            >
-              {openLentDebts.map((d) => {
-                const rem = Math.max(0, d.amount - (d.paid_amount || 0));
-                const selected = selectedDebtId === d.id;
-                return (
-                  <TouchableOpacity
-                    key={d.id}
-                    style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      borderRadius: M3Shape.medium,
-                      borderWidth: 1,
-                      backgroundColor: selected ? theme.successContainer : theme.pillBg,
-                      borderColor: selected ? theme.success : theme.divider,
-                    }}
-                    onPress={() => {
-                      setSelectedDebtId(d.id);
-                      const cur = parseCleanNumber(amountStr);
-                      if (isNaN(cur) || cur <= 0) {
-                        setAmountStr(formatTypingNumber(rem.toString()));
-                      }
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: '700',
-                        color: selected ? theme.onSuccessContainer : theme.onSurface,
-                      }}
-                    >
-                      {d.person_name}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        color: selected ? theme.onSuccessContainer : theme.onSurfaceVariant,
-                      }}
-                    >
-                      {formatCurrency(rem, d.currency || currency)} left
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          ))}
-      </View>
-    );
-  }
-
-  // 3. LOAN: Person(s) and shares (Settle: pick open loan)
+  // 2. LOAN: Person(s) and shares (Settle: pick open loan)
   if (formKind === 'loan') {
     const iouAccent = theme.primary;
     const iouContainer = theme.primaryContainer;
@@ -617,6 +315,345 @@ export const WhoField: React.FC<WhoFieldProps> = ({
             )}
           </View>
         )}
+      </View>
+    );
+  }
+
+  return null;
+};
+
+export const SplitSettleField: React.FC<WhoFieldProps> = ({
+  form,
+  theme,
+  isEditing,
+  initialTransactionId,
+}) => {
+  const {
+    formKind,
+    expenseSource,
+    splitEnabled,
+    setSplitEnabled,
+    splitPeople,
+    existingLinkedDebts,
+    settleIouEnabled,
+    setSettleIouEnabled,
+    selectedDebtId,
+    setSelectedDebtId,
+    openLentDebts,
+    openBorrowedDebts,
+    existingTxSettlements,
+    undoTransactionDebtSettlements,
+    amountStr,
+    setAmountStr,
+    currency,
+    activeSheet,
+    setActiveSheet,
+    animateLayout,
+  } = form;
+
+  if (formKind === 'expense') {
+    if (expenseSource !== 'wallet') return null;
+
+    return (
+      <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.divider }]}>
+        <View style={styles.toggleRow}>
+          <View style={styles.toggleTextCol}>
+            <View style={styles.labelWithIcon}>
+              <MaterialCommunityIcons name="account-group-outline" size={18} color={theme.primary} />
+              <Text style={[styles.toggleTitle, { color: theme.onSurface }]}>Split Expense</Text>
+            </View>
+            <Text style={[styles.toggleSubtitle, { color: theme.onSurfaceVariant }]}>
+              Automatically create loans for other people's shares
+            </Text>
+          </View>
+          <Switch
+            value={splitEnabled}
+            onValueChange={(val) => {
+              animateLayout();
+              setSplitEnabled(val);
+              if (val) setActiveSheet('iou');
+              else if (activeSheet === 'iou') setActiveSheet(null);
+            }}
+            trackColor={{ false: theme.outlineVariant, true: theme.primaryContainer }}
+            thumbColor={splitEnabled ? theme.primary : '#f4f3f4'}
+          />
+        </View>
+
+        {isEditing && existingLinkedDebts.length > 0 && (
+          <View
+            style={{
+              marginTop: 10,
+              padding: 10,
+              borderRadius: M3Shape.small,
+              backgroundColor: theme.pillBg,
+              gap: 4,
+            }}
+          >
+            <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.onSurfaceVariant }}>
+              EXISTING LOANS FROM THIS EXPENSE
+            </Text>
+            {existingLinkedDebts.map((d) => (
+              <Text key={d.id} style={{ fontSize: 12.5, fontWeight: '700', color: theme.onSurface }}>
+                • {d.person_name}: {formatCurrency(d.amount, d.currency || currency)} ({d.status})
+              </Text>
+            ))}
+          </View>
+        )}
+
+        {splitEnabled && (
+          <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: theme.divider, gap: 8 }}>
+            <TouchableOpacity
+              style={styles.accordionHeader}
+              onPress={() => {
+                animateLayout();
+                const next = activeSheet === 'iou' ? null : 'iou';
+                if (next) Keyboard.dismiss();
+                setActiveSheet(next);
+              }}
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>
+                {splitPeople.length > 0
+                  ? `SPLIT WITH: ${splitPeople.map((p) => p.name).join(', ')}`
+                  : 'PEOPLE / SPLIT'}
+              </Text>
+              <MaterialCommunityIcons
+                name={activeSheet === 'iou' ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={theme.onSurfaceVariant}
+              />
+            </TouchableOpacity>
+            {activeSheet === 'iou' && (
+              <PeopleSplitEditor form={form} theme={theme} forExpense={true} />
+            )}
+          </View>
+        )}
+
+        {/* Settle Borrowed Loan (when paying back someone you owe in cash) */}
+        {!splitEnabled && openBorrowedDebts.length > 0 && (
+          <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.divider }}>
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleTextCol}>
+                <View style={styles.labelWithIcon}>
+                  <MaterialCommunityIcons name="handshake-outline" size={18} color={theme.error} />
+                  <Text style={[styles.toggleTitle, { color: theme.onSurface }]}>Settle Borrowed Loan</Text>
+                </View>
+                <Text style={[styles.toggleSubtitle, { color: theme.onSurfaceVariant }]}>
+                  Apply this expense to repay an open loan you owe
+                </Text>
+              </View>
+              <Switch
+                value={settleIouEnabled}
+                onValueChange={(val) => {
+                  setSettleIouEnabled(val);
+                  if (val && !selectedDebtId && openBorrowedDebts.length === 1) {
+                    const only = openBorrowedDebts[0];
+                    setSelectedDebtId(only.id);
+                    const cur = parseCleanNumber(amountStr);
+                    if (isNaN(cur) || cur <= 0) {
+                      const rem = Math.max(0, only.amount - (only.paid_amount || 0));
+                      setAmountStr(formatTypingNumber(rem.toString()));
+                    }
+                  }
+                }}
+                trackColor={{ false: theme.outlineVariant, true: theme.errorContainer }}
+                thumbColor={settleIouEnabled ? theme.error : '#f4f3f4'}
+              />
+            </View>
+
+            {settleIouEnabled && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8, marginTop: 10 }}
+              >
+                {openBorrowedDebts.map((d) => {
+                  const rem = Math.max(0, d.amount - (d.paid_amount || 0));
+                  const selected = selectedDebtId === d.id;
+                  return (
+                    <TouchableOpacity
+                      key={d.id}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: M3Shape.medium,
+                        borderWidth: 1,
+                        backgroundColor: selected ? theme.errorContainer : theme.pillBg,
+                        borderColor: selected ? theme.error : theme.divider,
+                      }}
+                      onPress={() => {
+                        setSelectedDebtId(d.id);
+                        const cur = parseCleanNumber(amountStr);
+                        if (isNaN(cur) || cur <= 0) {
+                          setAmountStr(formatTypingNumber(rem.toString()));
+                        }
+                      }}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: selected ? theme.onErrorContainer : theme.onSurface }}>
+                        {d.person_name}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: selected ? theme.onErrorContainer : theme.onSurfaceVariant }}>
+                        {formatCurrency(rem, d.currency || currency)} • {d.date}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+        )}
+      </View>
+    );
+  }
+
+  if (formKind === 'income') {
+    return (
+      <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.divider }]}>
+        <View style={styles.toggleRow}>
+          <View style={styles.toggleTextCol}>
+            <View style={styles.labelWithIcon}>
+              <MaterialCommunityIcons name="handshake-outline" size={18} color={theme.success} />
+              <Text style={[styles.toggleTitle, { color: theme.onSurface }]}>Settle Open Loan</Text>
+            </View>
+            <Text style={[styles.toggleSubtitle, { color: theme.onSurfaceVariant }]}>
+              Apply this income to an open loan someone owes you
+            </Text>
+          </View>
+          <Switch
+            value={settleIouEnabled}
+            onValueChange={(val) => {
+              setSettleIouEnabled(val);
+              if (val && !selectedDebtId && openLentDebts.length === 1) {
+                const only = openLentDebts[0];
+                setSelectedDebtId(only.id);
+                const cur = parseCleanNumber(amountStr);
+                if (isNaN(cur) || cur <= 0) {
+                  const rem = Math.max(0, only.amount - (only.paid_amount || 0));
+                  setAmountStr(formatTypingNumber(rem.toString()));
+                }
+              }
+            }}
+            trackColor={{ false: theme.outlineVariant, true: theme.successContainer }}
+            thumbColor={settleIouEnabled ? theme.success : '#f4f3f4'}
+          />
+        </View>
+
+        {isEditing && existingTxSettlements.length > 0 && (
+          <View
+            style={{
+              marginTop: 10,
+              padding: 10,
+              borderRadius: M3Shape.small,
+              backgroundColor: theme.successContainer,
+              gap: 6,
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.onSuccessContainer }}>
+                SETTLED LOAN(S) LINKED TO THIS TRANSACTION
+              </Text>
+              <TouchableOpacity
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 4,
+                  borderRadius: 12,
+                  backgroundColor: theme.errorContainer,
+                }}
+                onPress={() => {
+                  if (!initialTransactionId) return;
+                  Alert.alert(
+                    'Undo Loan Settlement?',
+                    'This will restore the settled debt balance back to open and remove any overpayment credit created from this transaction.',
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Undo',
+                        style: 'destructive',
+                        onPress: () => undoTransactionDebtSettlements(initialTransactionId),
+                      },
+                    ]
+                  );
+                }}
+              >
+                <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.onErrorContainer }}>
+                  Undo
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {existingTxSettlements.map((s) => (
+              <Text key={s.id} style={{ fontSize: 12.5, fontWeight: '700', color: theme.onSuccessContainer }}>
+                • Settled {s.person_name}'s {formatCurrency(s.applied_amount, s.currency || currency)} debt
+                {s.excess_amount > 0.009
+                  ? ` (exceeded ${formatCurrency(s.excess_amount, s.currency || currency)} • ${
+                      s.excess_mode === 'credit' ? 'Credit' : 'Tip'
+                    })`
+                  : ''}
+              </Text>
+            ))}
+          </View>
+        )}
+
+        {settleIouEnabled &&
+          (openLentDebts.length === 0 ? (
+            <Text style={{ fontSize: 12.5, color: theme.onSurfaceVariant, marginTop: 10 }}>
+              No open loans owed to you yet.
+            </Text>
+          ) : (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{
+                gap: 8,
+                marginTop: 12,
+                paddingTop: 10,
+                borderTopWidth: 1,
+                borderTopColor: theme.divider,
+              }}
+            >
+              {openLentDebts.map((d) => {
+                const rem = Math.max(0, d.amount - (d.paid_amount || 0));
+                const selected = selectedDebtId === d.id;
+                return (
+                  <TouchableOpacity
+                    key={d.id}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      borderRadius: M3Shape.medium,
+                      borderWidth: 1,
+                      backgroundColor: selected ? theme.successContainer : theme.pillBg,
+                      borderColor: selected ? theme.success : theme.divider,
+                    }}
+                    onPress={() => {
+                      setSelectedDebtId(d.id);
+                      const cur = parseCleanNumber(amountStr);
+                      if (isNaN(cur) || cur <= 0) {
+                        setAmountStr(formatTypingNumber(rem.toString()));
+                      }
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: '700',
+                        color: selected ? theme.onSuccessContainer : theme.onSurface,
+                      }}
+                    >
+                      {d.person_name}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        color: selected ? theme.onSuccessContainer : theme.onSurfaceVariant,
+                      }}
+                    >
+                      {formatCurrency(rem, d.currency || currency)} left
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          ))}
       </View>
     );
   }

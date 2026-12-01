@@ -539,12 +539,21 @@ export function useTransactionForm({
 
   const splitSummary = useMemo(() => {
     const total = parseCleanNumber(amountStr) || 0;
-    const count = splitPeople.length;
-    const divisor = splitIncludeMe ? count + 1 : Math.max(1, count);
-    const equalShare = count > 0 && divisor > 0 ? Math.round((total / divisor) * 100) / 100 : 0;
-    const resolved = splitPeople.map((p) => {
+    const parsedCustoms = splitPeople.map((p) => {
       const custom = p.customAmount?.trim() ? parseCleanNumber(p.customAmount) : NaN;
-      const share = !isNaN(custom) && custom >= 0 ? custom : equalShare;
+      return !isNaN(custom) && custom >= 0 ? custom : null;
+    });
+    const customSum = parsedCustoms.reduce<number>((sum, val) => sum + (val ?? 0), 0);
+    const autoOthersCount = parsedCustoms.filter((val) => val === null).length;
+    const autoDivisor = splitIncludeMe ? autoOthersCount + 1 : Math.max(1, autoOthersCount);
+    const remaining = Math.max(0, total - customSum);
+    const equalShare =
+      autoOthersCount > 0 && autoDivisor > 0
+        ? Math.round((remaining / autoDivisor) * 100) / 100
+        : 0;
+    const resolved = splitPeople.map((p, idx) => {
+      const custom = parsedCustoms[idx];
+      const share = custom !== null ? custom : equalShare;
       return { name: p.name.trim(), share };
     });
     const totalOwedByOthers = resolved.reduce((s, r) => s + r.share, 0);

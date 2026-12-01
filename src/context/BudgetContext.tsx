@@ -526,7 +526,12 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }))
       );
 
-      // Recurring Bills
+      // Recurring Bills — roll unpaid past-due active bills forward to today
+      const todayBillStr = new Date().toISOString().slice(0, 10);
+      db.runSync(
+        `UPDATE recurring_bills SET next_due_date = ? WHERE is_active = 1 AND next_due_date IS NOT NULL AND next_due_date != '' AND next_due_date < ?`,
+        [todayBillStr, todayBillStr]
+      );
       const billsRows = db.getAllSync<RecurringBill>(`SELECT * FROM recurring_bills ORDER BY next_due_date ASC`);
       const parsedBills = billsRows.map((b) => ({
         ...b,
@@ -1767,6 +1772,10 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currentDue.setFullYear(currentDue.getFullYear() + 1);
     } else {
       currentDue.setMonth(currentDue.getMonth() + 1);
+      if (bill.due_day) {
+        const maxDays = new Date(currentDue.getFullYear(), currentDue.getMonth() + 1, 0).getDate();
+        currentDue.setDate(Math.min(bill.due_day, maxDays));
+      }
     }
     const nextDateStr = currentDue.toISOString().slice(0, 10);
     const newCount = (bill.occurrences_count || 0) + 1;

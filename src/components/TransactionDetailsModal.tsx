@@ -37,7 +37,7 @@ import {
   useTransactionForm,
 } from './transaction/useTransactionForm';
 import { AmountField } from './transaction/AmountField';
-import { WhoField } from './transaction/WhoField';
+import { WhoField, SplitSettleField } from './transaction/WhoField';
 import { WalletField } from './transaction/WalletField';
 import { WhatField } from './transaction/WhatField';
 import { WhenField } from './transaction/WhenField';
@@ -355,6 +355,16 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
         );
       case 'when':
         return <WhenField key="when" form={form} theme={theme} />;
+      case 'splitSettle':
+        return (
+          <SplitSettleField
+            key="splitSettle"
+            form={form}
+            theme={theme}
+            isEditing={isEditing}
+            initialTransactionId={initialTransactionId}
+          />
+        );
       case 'more':
         return <MoreSection key="more" form={form} theme={theme} />;
     }
