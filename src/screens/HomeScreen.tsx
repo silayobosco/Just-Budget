@@ -149,6 +149,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     updateSettings,
     transferBetweenWallets,
     deleteTransaction,
+    getLastCreatedTransactionId,
     getEffectiveAmount,
     setAnalyticsFocus,
     setSelectedCalendarDate,
@@ -200,6 +201,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [detailsModalVisible, setDetailsModalVisible] = useState(false);
   const [prefilledCategoryId, setPrefilledCategoryId] = useState<string | undefined>(undefined);
   const [prefilledSubcategoryId, setPrefilledSubcategoryId] = useState<string | undefined>(undefined);
+  const [prefilledNote, setPrefilledNote] = useState<string | undefined>(undefined);
+  const [quickRegisterToast, setQuickRegisterToast] = useState<{
+    txId: string | null;
+    label: string;
+    amount: number;
+    currency: string;
+    type: 'expense' | 'income';
+  } | null>(null);
+  const quickToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Floating Action Button (FAB) Speed-Dial states
   const [isFabOpen, setIsFabOpen] = useState(false);
@@ -646,7 +656,102 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     });
 
     setAmountStr('0');
+    setPrefilledNote(undefined);
     setDetailsModalVisible(false);
+  };
+
+  const quickRegisterPresets = useMemo(() => {
+    type PresetAcc = {
+      key: string;
+      type: 'expense' | 'income';
+      amount: number;
+      currency: string;
+      wallet_id: string;
+      category_id?: string;
+      subcategory_id?: string;
+      note?: string;
+      count: number;
+      lastDate: string;
+    };
+    const map = new Map<string, PresetAcc>();
+    for (const t of transactions) {
+      if (t.type !== 'expense' && t.type !== 'income') continue;
+      if (t.is_paid === false || !t.wallet_id || !(t.amount > 0)) continue;
+      if (t.category_id === 'cat-loans-out' || t.category_id === 'cat-loans-in') continue;
+      const amtKey = Math.round(t.amount * 100);
+      const key = `${t.type}|${t.category_id || ''}|${t.subcategory_id || ''}|${t.wallet_id}|${amtKey}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+        if (t.date > existing.lastDate) {
+          existing.lastDate = t.date;
+          if (t.note) existing.note = t.note;
+        }
+      } else {
+        map.set(key, {
+          key,
+          type: t.type,
+          amount: t.amount,
+          currency: t.currency,
+          wallet_id: t.wallet_id,
+          category_id: t.category_id || undefined,
+          subcategory_id: t.subcategory_id || undefined,
+          note: t.note || undefined,
+          count: 1,
+          lastDate: t.date,
+        });
+      }
+    }
+    return Array.from(map.values())
+      .sort((a, b) => {
+        if (b.count !== a.count) return b.count - a.count;
+        return b.lastDate.localeCompare(a.lastDate);
+      })
+      .slice(0, 6);
+  }, [transactions]);
+
+  const handleQuickRegisterPreset = async (preset: (typeof quickRegisterPresets)[number]) => {
+    const now = new Date();
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    await addTransaction({
+      wallet_id: preset.wallet_id,
+      category_id: preset.category_id,
+      subcategory_id: preset.subcategory_id,
+      type: preset.type,
+      amount: preset.amount,
+      currency: preset.currency,
+      date: formatLocalDate(now),
+      time: timeStr,
+      is_paid: true,
+      note: preset.note,
+    });
+    const txId = getLastCreatedTransactionId();
+    const cat = categories.find((c) => c.id === preset.category_id);
+    const sub = cat?.subcategories?.find((s) => s.id === preset.subcategory_id);
+    const label = sub?.name || cat?.name || preset.note || (preset.type === 'expense' ? 'Out' : 'In');
+
+    if (quickToastTimerRef.current) clearTimeout(quickToastTimerRef.current);
+    setQuickRegisterToast({
+      txId,
+      label,
+      amount: preset.amount,
+      currency: preset.currency,
+      type: preset.type,
+    });
+    quickToastTimerRef.current = setTimeout(() => {
+      setQuickRegisterToast(null);
+    }, 4500);
+  };
+
+  const handleEditQuickPreset = (preset: (typeof quickRegisterPresets)[number]) => {
+    setActiveTxType(preset.type);
+    setAmountStr(preset.amount.toString());
+    setSelectedWalletId(preset.wallet_id);
+    setPrefilledCategoryId(preset.category_id);
+    setPrefilledSubcategoryId(preset.subcategory_id);
+    setPrefilledNote(preset.note);
+    setDetailsModalVisible(true);
   };
 
   // Quick Add Wallet
@@ -1719,7 +1824,154 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             })}
           </View>
         )}
+
+        {/* QUICK REGISTER (1-TAP FREQUENT SHORTCUTS BELOW TODAY'S ACTIVITY) */}
+        {quickRegisterPresets.length > 0 && (
+          <View style={{ gap: 8, marginTop: 4 }}>
+            <View style={styles.recentHeaderRow}>
+              <Text style={[styles.recentSectionTitle, { color: theme.onSurface }]}>
+                Quick Register
+              </Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.onSurfaceVariant }}>
+                Tap to log • Hold or ✏️ to edit
+              </Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10, paddingVertical: 2 }}
+            >
+              {quickRegisterPresets.map((preset) => {
+                const cat = categories.find((c) => c.id === preset.category_id);
+                const sub = cat?.subcategories?.find((s) => s.id === preset.subcategory_id);
+                const wallet = wallets.find((w) => w.id === preset.wallet_id);
+                const isExp = preset.type === 'expense';
+                const label = sub?.name || cat?.name || preset.note || (isExp ? 'Out' : 'In');
+                return (
+                  <TouchableOpacity
+                    key={preset.key}
+                    style={[
+                      {
+                        width: 156,
+                        padding: 11,
+                        borderRadius: M3Shape.medium,
+                        borderWidth: 1,
+                        backgroundColor: theme.cardBg,
+                        borderColor: theme.divider,
+                        gap: 6,
+                      },
+                      M3Elevation.level1,
+                    ]}
+                    onPress={() => handleQuickRegisterPreset(preset)}
+                    onLongPress={() => handleEditQuickPreset(preset)}
+                    activeOpacity={0.75}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <View
+                        style={[
+                          styles.txCatDot,
+                          { width: 28, height: 28, borderRadius: 14, backgroundColor: cat?.color || (isExp ? theme.error : theme.success) },
+                        ]}
+                      >
+                        <MaterialCommunityIcons
+                          name={(cat?.icon as any) || (isExp ? 'arrow-top-right' : 'arrow-bottom-left')}
+                          size={14}
+                          color="#FFFFFF"
+                        />
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => handleEditQuickPreset(preset)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        style={{
+                          padding: 4,
+                          borderRadius: 12,
+                          backgroundColor: theme.pillBg,
+                        }}
+                        accessibilityLabel={`Edit ${label} preset`}
+                      >
+                        <MaterialCommunityIcons name="pencil-outline" size={14} color={theme.onSurfaceVariant} />
+                      </TouchableOpacity>
+                    </View>
+                    <View style={{ gap: 1 }}>
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: theme.onSurface }} numberOfLines={1}>
+                        {label}
+                      </Text>
+                      <Text style={{ fontSize: 11, fontWeight: '500', color: theme.onSurfaceVariant }} numberOfLines={1}>
+                        {wallet?.name || 'Wallet'}{preset.note && (sub?.name || cat?.name) ? ` • ${preset.note}` : ''}
+                      </Text>
+                    </View>
+                    <Text
+                      style={{
+                        fontSize: 13.5,
+                        fontWeight: '800',
+                        color: isExp ? theme.error : theme.success,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {isExp ? '-' : '+'}{formatCurrency(preset.amount, preset.currency)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
       </ScrollView>
+
+      {/* QUICK REGISTER UNDO TOAST */}
+      {quickRegisterToast && (
+        <View
+          style={[
+            {
+              position: 'absolute',
+              left: 16,
+              right: 16,
+              bottom: 92,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              borderRadius: M3Shape.medium,
+              backgroundColor: theme.surface,
+              borderWidth: 1,
+              borderColor: theme.primary,
+              zIndex: 40,
+            },
+            M3Elevation.level3,
+          ]}
+        >
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <MaterialCommunityIcons
+              name="check-circle"
+              size={18}
+              color={quickRegisterToast.type === 'expense' ? theme.error : theme.success}
+            />
+            <Text style={{ fontSize: 13, fontWeight: '700', color: theme.onSurface, flex: 1 }} numberOfLines={1}>
+              Logged {quickRegisterToast.label} • {formatCurrency(quickRegisterToast.amount, quickRegisterToast.currency)}
+            </Text>
+          </View>
+          {quickRegisterToast.txId && (
+            <TouchableOpacity
+              onPress={async () => {
+                const idToDelete = quickRegisterToast.txId;
+                if (quickToastTimerRef.current) clearTimeout(quickToastTimerRef.current);
+                setQuickRegisterToast(null);
+                if (idToDelete) await deleteTransaction(idToDelete);
+              }}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 12,
+                backgroundColor: theme.errorContainer,
+                marginLeft: 8,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '800', color: theme.onErrorContainer }}>Undo</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {/* 2. FAB OVERLAY BACKDROP */}
       {isFabOpen && (
@@ -2180,11 +2432,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         initialWalletId={selectedWalletId}
         initialCategoryId={prefilledCategoryId}
         initialSubcategoryId={prefilledSubcategoryId}
+        initialNote={prefilledNote}
         wallets={wallets}
         categories={categories}
         theme={theme}
         baseCurrency={curr}
-        onClose={() => setDetailsModalVisible(false)}
+        onClose={() => {
+          setPrefilledNote(undefined);
+          setDetailsModalVisible(false);
+        }}
         onSave={handleSaveTransactionDetails}
         onManageCategories={() => setCategoryModalVisible(true)}
         onAddSubcategory={addSubcategory}

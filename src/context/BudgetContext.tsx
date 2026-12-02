@@ -647,11 +647,15 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [categories, debts, debtSettlements]
   );
 
-  // Total spent in cycle
+  // Total spent in cycle (expenses + transfer fees)
   const spentInCycle = useMemo(() => {
-    return cycleTransactions
-      .filter((t) => t.type === 'expense')
-      .reduce((sum, t) => sum + getEffectiveAmount(t), 0);
+    return cycleTransactions.reduce((sum, t) => {
+      if (t.type === 'expense') return sum + getEffectiveAmount(t);
+      if (t.type === 'transfer' && t.is_paid !== false && (t.tax_amount || 0) > 0) {
+        return sum + (t.tax_amount || 0);
+      }
+      return sum;
+    }, 0);
   }, [cycleTransactions, getEffectiveAmount]);
 
   // Total income in cycle
@@ -1124,14 +1128,16 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             params.wallet_id,
           ]);
         } else if (params.type === 'transfer' && params.to_wallet_id) {
-          // deduct from source wallet
+          const transferTax = params.tax_amount && params.tax_amount > 0 ? params.tax_amount : 0;
+          const netReceived = Math.max(0, Math.round((params.amount - transferTax) * 100) / 100);
+          // deduct total (base + fee) from source wallet
           db.runSync(`UPDATE wallets SET current_balance = current_balance - ? WHERE id = ?`, [
             params.amount,
             params.wallet_id,
           ]);
-          // credit to destination wallet
+          // credit net received (base) to destination wallet
           db.runSync(`UPDATE wallets SET current_balance = current_balance + ? WHERE id = ?`, [
-            params.amount,
+            netReceived,
             params.to_wallet_id,
           ]);
         }
@@ -1270,12 +1276,14 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             tx.wallet_id,
           ]);
         } else if (tx.type === 'transfer' && tx.to_wallet_id) {
+          const oldTax = tx.tax_amount && tx.tax_amount > 0 ? tx.tax_amount : 0;
+          const oldNetReceived = Math.max(0, Math.round((tx.amount - oldTax) * 100) / 100);
           db.runSync(`UPDATE wallets SET current_balance = current_balance + ? WHERE id = ?`, [
             tx.amount,
             tx.wallet_id,
           ]);
           db.runSync(`UPDATE wallets SET current_balance = current_balance - ? WHERE id = ?`, [
-            tx.amount,
+            oldNetReceived,
             tx.to_wallet_id,
           ]);
         }
@@ -1336,12 +1344,14 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             params.wallet_id,
           ]);
         } else if (params.type === 'transfer' && params.to_wallet_id) {
+          const newTax = params.tax_amount && params.tax_amount > 0 ? params.tax_amount : 0;
+          const newNetReceived = Math.max(0, Math.round((params.amount - newTax) * 100) / 100);
           db.runSync(`UPDATE wallets SET current_balance = current_balance - ? WHERE id = ?`, [
             params.amount,
             params.wallet_id,
           ]);
           db.runSync(`UPDATE wallets SET current_balance = current_balance + ? WHERE id = ?`, [
-            params.amount,
+            newNetReceived,
             params.to_wallet_id,
           ]);
         }
@@ -1407,12 +1417,14 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             tx.wallet_id,
           ]);
         } else if (tx.type === 'transfer' && tx.to_wallet_id) {
+          const oldTax = tx.tax_amount && tx.tax_amount > 0 ? tx.tax_amount : 0;
+          const oldNetReceived = Math.max(0, Math.round((tx.amount - oldTax) * 100) / 100);
           db.runSync(`UPDATE wallets SET current_balance = current_balance + ? WHERE id = ?`, [
             tx.amount,
             tx.wallet_id,
           ]);
           db.runSync(`UPDATE wallets SET current_balance = current_balance - ? WHERE id = ?`, [
-            tx.amount,
+            oldNetReceived,
             tx.to_wallet_id,
           ]);
         }

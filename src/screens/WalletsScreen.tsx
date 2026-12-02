@@ -184,7 +184,7 @@ export const WalletsScreen: React.FC = () => {
         outflow += amt;
       } else if (t.type === 'transfer') {
         if (t.to_wallet_id === currentSelectedWallet.id) {
-          inflow += amt;
+          inflow += Math.max(0, amt - (t.tax_amount || 0));
         } else if (t.wallet_id === currentSelectedWallet.id) {
           outflow += amt;
         }
@@ -241,7 +241,13 @@ export const WalletsScreen: React.FC = () => {
               t.type === 'income' ||
               (t.type === 'transfer' && t.to_wallet_id === currentSelectedWallet?.id)
           )
-          .reduce((sum, t) => sum + (t.amount || t.base_amount || 0), 0);
+          .reduce((sum, t) => {
+            const amt = t.amount || t.base_amount || 0;
+            if (t.type === 'transfer') {
+              return sum + Math.max(0, amt - (t.tax_amount || 0));
+            }
+            return sum + amt;
+          }, 0);
 
         groups.push({
           date: d,

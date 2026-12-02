@@ -1183,9 +1183,11 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
 
   // Expenses and Incomes
   const totalExpense = useMemo(() => {
-    return activeTransactions
-      .filter((t) => t.type === 'expense')
-      .reduce((sum, t) => sum + getEffectiveAmount(t), 0);
+    return activeTransactions.reduce((sum, t) => {
+      if (t.type === 'expense') return sum + getEffectiveAmount(t);
+      if (t.type === 'transfer' && (t.tax_amount || 0) > 0) return sum + (t.tax_amount || 0);
+      return sum;
+    }, 0);
   }, [activeTransactions, getEffectiveAmount]);
 
   const totalIncome = useMemo(() => {
@@ -1215,9 +1217,11 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
     const prevIncome = prevTxs
       .filter((t) => t.type === 'income')
       .reduce((sum, t) => sum + getEffectiveAmount(t), 0);
-    const prevExpense = prevTxs
-      .filter((t) => t.type === 'expense')
-      .reduce((sum, t) => sum + getEffectiveAmount(t), 0);
+    const prevExpense = prevTxs.reduce((sum, t) => {
+      if (t.type === 'expense') return sum + getEffectiveAmount(t);
+      if (t.type === 'transfer' && (t.tax_amount || 0) > 0) return sum + (t.tax_amount || 0);
+      return sum;
+    }, 0);
     const prevNet = prevIncome - prevExpense;
     const prevSavingsRate = prevIncome > 0 ? Math.max(0, Math.round((prevNet / prevIncome) * 100)) : 0;
 
