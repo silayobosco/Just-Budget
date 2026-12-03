@@ -1294,6 +1294,39 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
         map[catId].subMap[subId].count += 1;
       });
 
+    // Include transfer fees (tax_amount on transfers) so category breakdown reconciles 100% with totalExpense
+    activeTransactions
+      .filter((t) => t.type === 'transfer' && (t.tax_amount || 0) > 0)
+      .forEach((t) => {
+        const catId = 'transfer-fees';
+        if (!map[catId]) {
+          map[catId] = {
+            categoryId: catId,
+            categoryName: 'Transfer Fees',
+            color: '#6366F1',
+            icon: 'swap-horizontal',
+            amount: 0,
+            count: 0,
+            subMap: {},
+          };
+        }
+        const feeAmt = t.tax_amount || 0;
+        map[catId].amount += feeAmt;
+        map[catId].count += 1;
+
+        const subId = 'transfer-fee-general';
+        if (!map[catId].subMap[subId]) {
+          map[catId].subMap[subId] = {
+            id: subId,
+            name: 'Wallet Transfer Fees',
+            amount: 0,
+            count: 0,
+          };
+        }
+        map[catId].subMap[subId].amount += feeAmt;
+        map[catId].subMap[subId].count += 1;
+      });
+
     return Object.values(map)
       .map((cat) => {
         const percentOfTotal = totalExpense > 0 ? Math.round((cat.amount / totalExpense) * 100) : 0;
@@ -1513,6 +1546,9 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
     if (!drilldownFilter) return [];
     return activeTransactions
       .filter((t) => {
+        if (drilldownFilter.categoryId === 'transfer-fees') {
+          return t.type === 'transfer' && (t.tax_amount || 0) > 0;
+        }
         if (t.type !== drilldownFilter.txType) return false;
         const catMatch =
           drilldownFilter.categoryId === 'other' || drilldownFilter.categoryId === 'other-inc'
@@ -3853,12 +3889,25 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
                 <Text style={{ fontSize: 12, fontWeight: '600', color: theme.onSurfaceVariant }}>
                   {drilldownTransactions.length} {drilldownTransactions.length === 1 ? 'transaction' : 'transactions'} •{' '}
                   {formatCurrency(
-                    drilldownTransactions.reduce((s, t) => s + (drilldownFilter?.txType === 'expense' ? getEffectiveAmount(t) : t.amount), 0),
+                    drilldownTransactions.reduce(
+                      (s, t) =>
+                        s +
+                        (drilldownFilter?.categoryId === 'transfer-fees'
+                          ? t.tax_amount || 0
+                          : drilldownFilter?.txType === 'expense'
+                            ? getEffectiveAmount(t)
+                            : t.amount),
+                      0
+                    ),
                     curr
                   )}
                 </Text>
               </View>
-              {drilldownFilter && drilldownFilter.categoryId !== 'other' && drilldownFilter.categoryId !== 'other-inc' && onNavigateTab && (
+              {drilldownFilter &&
+                drilldownFilter.categoryId !== 'other' &&
+                drilldownFilter.categoryId !== 'other-inc' &&
+                drilldownFilter.categoryId !== 'transfer-fees' &&
+                onNavigateTab && (
                 <TouchableOpacity
                   onPress={() => {
                     const catId = drilldownFilter.categoryId;
@@ -3903,8 +3952,18 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
                   const cat = categories.find((c) => c.id === tx.category_id);
                   const sub = cat?.subcategories?.find((s) => s.id === tx.subcategory_id);
                   const wallet = wallets.find((w) => w.id === tx.wallet_id);
-                  const isExp = tx.type === 'expense';
-                  const eff = isExp ? getEffectiveAmount(tx) : tx.amount;
+                  const toWallet = tx.to_wallet_id ? wallets.find((w) => w.id === tx.to_wallet_id) : undefined;
+                  const isTransferFee = tx.type === 'transfer';
+                  const isExp = tx.type === 'expense' || isTransferFee;
+                  const eff = isTransferFee ? (tx.tax_amount || 0) : isExp ? getEffectiveAmount(tx) : tx.amount;
+                  const itemTitle = isTransferFee
+                    ? `Transfer Fee (${wallet?.name || 'Wallet'} → ${toWallet?.name || 'Wallet'})`
+                    : sub?.name || cat?.name || 'Transaction';
+                  const itemSubtitle = isTransferFee
+                    ? [tx.date, `Transfer: ${formatCurrency(tx.amount, tx.currency || curr)}`, tx.note || null]
+                        .filter(Boolean)
+                        .join(' • ')
+                    : [tx.date, wallet?.name, tx.note || null].filter(Boolean).join(' • ');
                   return (
                     <TouchableOpacity
                       key={tx.id}
@@ -3923,10 +3982,10 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
                     >
                       <View style={{ flex: 1 }}>
                         <Text style={{ fontSize: 13.5, fontWeight: '700', color: theme.onSurface }} numberOfLines={1}>
-                          {sub?.name || cat?.name || 'Transaction'}
+                          {itemTitle}
                         </Text>
                         <Text style={{ fontSize: 11.5, color: theme.onSurfaceVariant }} numberOfLines={1}>
-                          {[tx.date, wallet?.name, tx.note || null].filter(Boolean).join(' • ')}
+                          {itemSubtitle}
                         </Text>
                       </View>
                       <Text style={{ fontSize: 14, fontWeight: '800', color: isExp ? theme.error : theme.success }}>

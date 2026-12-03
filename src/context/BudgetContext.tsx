@@ -203,6 +203,7 @@ interface BudgetContextType {
   updateRecurringBill: (bill: RecurringBill) => Promise<void>;
   deleteRecurringBill: (id: string) => Promise<void>;
   payRecurringBill: (bill: RecurringBill, targetDate?: string) => Promise<void>;
+  skipRecurringBill: (bill: RecurringBill) => Promise<void>;
 
   addDebt: (params: {
     type: DebtType;
@@ -1761,22 +1762,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     await loadData();
   };
 
-  const payRecurringBill = async (bill: RecurringBill, targetDate?: string) => {
-    // 1. Record transaction (expense or income)
-    const txDate = targetDate || new Date().toISOString().slice(0, 10);
-    await addTransaction({
-      wallet_id: bill.wallet_id,
-      category_id: bill.category_id || undefined,
-      subcategory_id: bill.subcategory_id || undefined,
-      type: bill.type === 'income' ? 'income' : 'expense',
-      amount: bill.amount,
-      currency: bill.currency,
-      date: txDate,
-      note: `${bill.type === 'income' ? 'Income Received' : 'Bill Paid'}: ${bill.name}`,
-      recurring_bill_id: bill.id,
-    });
-
-    // 2. Advance next due date and evaluate end condition
+  const advanceRecurringBillCycle = async (bill: RecurringBill) => {
     const currentDue = new Date(bill.next_due_date + 'T00:00:00');
     if (bill.frequency === 'weekly') {
       currentDue.setDate(currentDue.getDate() + 7);
@@ -1805,6 +1791,29 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       [nextDateStr, newCount, stillActive, bill.id]
     );
     await loadData();
+  };
+
+  const payRecurringBill = async (bill: RecurringBill, targetDate?: string) => {
+    // 1. Record transaction (expense or income)
+    const txDate = targetDate || new Date().toISOString().slice(0, 10);
+    await addTransaction({
+      wallet_id: bill.wallet_id,
+      category_id: bill.category_id || undefined,
+      subcategory_id: bill.subcategory_id || undefined,
+      type: bill.type === 'income' ? 'income' : 'expense',
+      amount: bill.amount,
+      currency: bill.currency,
+      date: txDate,
+      note: `${bill.type === 'income' ? 'Income Received' : 'Bill Paid'}: ${bill.name}`,
+      recurring_bill_id: bill.id,
+    });
+
+    // 2. Advance next due date and evaluate end condition
+    await advanceRecurringBillCycle(bill);
+  };
+
+  const skipRecurringBill = async (bill: RecurringBill) => {
+    await advanceRecurringBillCycle(bill);
   };
 
   const addDebt = async (params: {
@@ -2551,6 +2560,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateRecurringBill,
         deleteRecurringBill,
         payRecurringBill,
+        skipRecurringBill,
         addDebt,
         updateDebt,
         recordDebtPayment,

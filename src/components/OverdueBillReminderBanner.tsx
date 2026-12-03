@@ -12,6 +12,7 @@ interface OverdueBillReminderBannerProps {
   baseCurrency: string;
   theme: any;
   onPayBill: (bill: RecurringBill) => Promise<void>;
+  onSkipBill?: (bill: RecurringBill) => Promise<void>;
   onNavigateToCalendar?: (dateStr: string) => void;
 }
 
@@ -21,6 +22,7 @@ export const OverdueBillReminderBanner: React.FC<OverdueBillReminderBannerProps>
   baseCurrency,
   theme,
   onPayBill,
+  onSkipBill,
   onNavigateToCalendar,
 }) => {
   const [dismissed, setDismissed] = useState(false);
@@ -69,6 +71,28 @@ export const OverdueBillReminderBanner: React.FC<OverdueBillReminderBannerProps>
             setIsProcessing(true);
             try {
               await onPayBill(primaryBill);
+            } finally {
+              setIsProcessing(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handlePressSkip = () => {
+    if (!onSkipBill) return;
+    Alert.alert(
+      'Skip This Cycle?',
+      `Skip "${primaryBill.name}" and move it to the next ${primaryBill.frequency} due date without recording a transaction?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Skip Cycle',
+          onPress: async () => {
+            setIsProcessing(true);
+            try {
+              await onSkipBill(primaryBill);
             } finally {
               setIsProcessing(false);
             }
@@ -208,6 +232,37 @@ export const OverdueBillReminderBanner: React.FC<OverdueBillReminderBannerProps>
             View in Calendar
           </Text>
         </TouchableOpacity>
+
+        {onSkipBill && (
+          <TouchableOpacity
+            style={[
+              styles.calendarJumpBtn,
+              {
+                backgroundColor: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.04)',
+                borderColor: isOverdue
+                  ? (isDarkMode ? 'rgba(239, 68, 68, 0.3)' : 'rgba(239, 68, 68, 0.2)')
+                  : (isDarkMode ? 'rgba(245, 158, 11, 0.3)' : 'rgba(245, 158, 11, 0.2)'),
+              },
+            ]}
+            onPress={handlePressSkip}
+            disabled={isProcessing}
+            activeOpacity={0.7}
+          >
+            <MaterialCommunityIcons
+              name="skip-next-outline"
+              size={14}
+              color={isOverdue ? (isDarkMode ? '#FCA5A5' : '#B91C1C') : (isDarkMode ? '#FCD34D' : '#B45309')}
+            />
+            <Text
+              style={[
+                styles.calendarJumpBtnText,
+                { color: isOverdue ? (isDarkMode ? '#FCA5A5' : '#B91C1C') : (isDarkMode ? '#FCD34D' : '#B45309') },
+              ]}
+            >
+              Skip
+            </Text>
+          </TouchableOpacity>
+        )}
 
         <TouchableOpacity
           style={[

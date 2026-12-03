@@ -138,6 +138,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     recurringBills,
     debts,
     payRecurringBill,
+    skipRecurringBill,
     categories,
     wallets,
     addTransaction,
@@ -210,6 +211,71 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     type: 'expense' | 'income';
   } | null>(null);
   const quickToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  type QuickPresetItem = {
+    key: string;
+    type: 'expense' | 'income';
+    amount: number;
+    currency: string;
+    wallet_id: string;
+    category_id?: string;
+    subcategory_id?: string;
+    note?: string;
+    count: number;
+    lastDate: string;
+    isPinned?: boolean;
+    variableAmount?: boolean;
+  };
+  const [pinnedPresetsMap, setPinnedPresetsMap] = useState<Record<string, QuickPresetItem>>({});
+  const [hiddenPresetKeys, setHiddenPresetKeys] = useState<Set<string>>(new Set());
+  const [variablePresetKeys, setVariablePresetKeys] = useState<Set<string>>(new Set());
+  const [keypadPreset, setKeypadPreset] = useState<QuickPresetItem | null>(null);
+
+  const loadQuickPresetPrefs = React.useCallback(() => {
+    try {
+      const db = getDB();
+      db.runSync(
+        `CREATE TABLE IF NOT EXISTS quick_register_prefs (
+          preset_key TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          payload TEXT,
+          variable_amount INTEGER DEFAULT 0,
+          updated_at TEXT
+        )`
+      );
+      const rows = db.getAllSync<{
+        preset_key: string;
+        status: string;
+        payload: string | null;
+        variable_amount: number | null;
+      }>(`SELECT preset_key, status, payload, variable_amount FROM quick_register_prefs`);
+      const nextPinned: Record<string, QuickPresetItem> = {};
+      const nextHidden = new Set<string>();
+      const nextVariable = new Set<string>();
+      for (const r of rows) {
+        if (r.variable_amount) nextVariable.add(r.preset_key);
+        if (r.status === 'hidden') {
+          nextHidden.add(r.preset_key);
+        } else if (r.status === 'pinned' && r.payload) {
+          try {
+            const parsed = JSON.parse(r.payload) as QuickPresetItem;
+            nextPinned[r.preset_key] = { ...parsed, isPinned: true };
+          } catch {
+            // ignore malformed payload
+          }
+        }
+      }
+      setPinnedPresetsMap(nextPinned);
+      setHiddenPresetKeys(nextHidden);
+      setVariablePresetKeys(nextVariable);
+    } catch (e) {
+      console.warn('Quick preset prefs load warning:', e);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadQuickPresetPrefs();
+  }, [loadQuickPresetPrefs]);
 
   // Floating Action Button (FAB) Speed-Dial states
   const [isFabOpen, setIsFabOpen] = useState(false);
@@ -538,6 +604,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
 
   // Flow Triggers: Open Keypad Sheet or Record Income/Expense
   const handleOpenKeypad = (type: 'expense' | 'income') => {
+    setKeypadPreset(null);
     setKeypadType(type);
     setKeypadSheetVisible(true);
     setTimeout(() => {
@@ -660,20 +727,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     setDetailsModalVisible(false);
   };
 
-  const quickRegisterPresets = useMemo(() => {
-    type PresetAcc = {
-      key: string;
-      type: 'expense' | 'income';
-      amount: number;
-      currency: string;
-      wallet_id: string;
-      category_id?: string;
-      subcategory_id?: string;
-      note?: string;
-      count: number;
-      lastDate: string;
-    };
-    const map = new Map<string, PresetAcc>();
+  const quickRegisterPresets = useMemo<QuickPresetItem[]>(() => {
+    const map = new Map<string, QuickPresetItem>();
     for (const t of transactions) {
       if (t.type !== 'expense' && t.type !== 'income') continue;
       if (t.is_paid === false || !t.wallet_id || !(t.amount > 0)) continue;
@@ -702,15 +757,183 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         });
       }
     }
-    return Array.from(map.values())
+
+    const pinnedList = Object.values(pinnedPresetsMap)
+      .filter((p) => !hiddenPresetKeys.has(p.key))
+      .map((p) => ({
+        ...p,
+        isPinned: true,
+        variableAmount: variablePresetKeys.has(p.key),
+      }));
+    const pinnedKeys = new Set(pinnedList.map((p) => p.key));
+
+    const autoList = Array.from(map.values())
+      .filter((p) => !pinnedKeys.has(p.key) && !hiddenPresetKeys.has(p.key))
       .sort((a, b) => {
         if (b.count !== a.count) return b.count - a.count;
         return b.lastDate.localeCompare(a.lastDate);
       })
-      .slice(0, 6);
-  }, [transactions]);
+      .map((p) => ({
+        ...p,
+        isPinned: false,
+        variableAmount: variablePresetKeys.has(p.key),
+      }));
 
-  const handleQuickRegisterPreset = async (preset: (typeof quickRegisterPresets)[number]) => {
+    return [...pinnedList, ...autoList].slice(0, 8);
+  }, [transactions, pinnedPresetsMap, hiddenPresetKeys, variablePresetKeys]);
+
+  const showQuickLoggedToast = (txId: string | null, label: string, amount: number, currency: string, type: 'expense' | 'income') => {
+    if (quickToastTimerRef.current) clearTimeout(quickToastTimerRef.current);
+    setQuickRegisterToast({ txId, label, amount, currency, type });
+    quickToastTimerRef.current = setTimeout(() => {
+      setQuickRegisterToast(null);
+    }, 4500);
+  };
+
+  const handleOpenPresetKeypad = (preset: QuickPresetItem) => {
+    setKeypadPreset(preset);
+    setKeypadType(preset.type);
+    setSelectedWalletId(preset.wallet_id);
+    setAmountStr('0');
+    setKeypadSheetVisible(true);
+    setTimeout(() => {
+      amountInputRef.current?.focus();
+      Keyboard.dismiss();
+    }, 120);
+  };
+
+  const handleSaveKeypadPreset = async () => {
+    if (!keypadPreset) return;
+    if (parsedAmount <= 0) {
+      Alert.alert('Enter Amount', 'Please enter an amount greater than 0.');
+      return;
+    }
+    const now = new Date();
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const walletUsed = selectedWalletId || keypadPreset.wallet_id;
+    await addTransaction({
+      wallet_id: walletUsed,
+      category_id: keypadPreset.category_id,
+      subcategory_id: keypadPreset.subcategory_id,
+      type: keypadPreset.type,
+      amount: parsedAmount,
+      currency: keypadPreset.currency,
+      date: formatLocalDate(now),
+      time: timeStr,
+      is_paid: true,
+      note: keypadPreset.note,
+    });
+    const txId = getLastCreatedTransactionId();
+    const cat = categories.find((c) => c.id === keypadPreset.category_id);
+    const sub = cat?.subcategories?.find((s) => s.id === keypadPreset.subcategory_id);
+    const label = sub?.name || cat?.name || keypadPreset.note || (keypadPreset.type === 'expense' ? 'Out' : 'In');
+    const savedAmt = parsedAmount;
+    const savedCurr = keypadPreset.currency;
+    const savedType = keypadPreset.type;
+    setKeypadSheetVisible(false);
+    setKeypadPreset(null);
+    setAmountStr('0');
+    showQuickLoggedToast(txId, label, savedAmt, savedCurr, savedType);
+  };
+
+  const togglePinQuickPreset = (preset: QuickPresetItem) => {
+    try {
+      const db = getDB();
+      const nowIso = new Date().toISOString();
+      if (preset.isPinned) {
+        if (variablePresetKeys.has(preset.key)) {
+          db.runSync(
+            `UPDATE quick_register_prefs SET status = 'auto', updated_at = ? WHERE preset_key = ?`,
+            [nowIso, preset.key]
+          );
+        } else {
+          db.runSync(`DELETE FROM quick_register_prefs WHERE preset_key = ?`, [preset.key]);
+        }
+      } else {
+        db.runSync(
+          `INSERT OR REPLACE INTO quick_register_prefs (preset_key, status, payload, variable_amount, updated_at) VALUES (?, 'pinned', ?, ?, ?)`,
+          [preset.key, JSON.stringify(preset), variablePresetKeys.has(preset.key) ? 1 : 0, nowIso]
+        );
+      }
+      loadQuickPresetPrefs();
+    } catch (e) {
+      console.warn('Pin preset error:', e);
+    }
+  };
+
+  const toggleVariableQuickPreset = (preset: QuickPresetItem) => {
+    try {
+      const db = getDB();
+      const nowIso = new Date().toISOString();
+      const nextVar = variablePresetKeys.has(preset.key) ? 0 : 1;
+      const status = preset.isPinned ? 'pinned' : 'auto';
+      db.runSync(
+        `INSERT OR REPLACE INTO quick_register_prefs (preset_key, status, payload, variable_amount, updated_at) VALUES (?, ?, ?, ?, ?)`,
+        [preset.key, status, JSON.stringify(preset), nextVar, nowIso]
+      );
+      loadQuickPresetPrefs();
+    } catch (e) {
+      console.warn('Toggle variable preset error:', e);
+    }
+  };
+
+  const hideQuickPreset = (preset: QuickPresetItem) => {
+    try {
+      const db = getDB();
+      const nowIso = new Date().toISOString();
+      db.runSync(
+        `INSERT OR REPLACE INTO quick_register_prefs (preset_key, status, payload, variable_amount, updated_at) VALUES (?, 'hidden', ?, ?, ?)`,
+        [preset.key, JSON.stringify(preset), variablePresetKeys.has(preset.key) ? 1 : 0, nowIso]
+      );
+      loadQuickPresetPrefs();
+    } catch (e) {
+      console.warn('Hide preset error:', e);
+    }
+  };
+
+  const restoreHiddenQuickPresets = () => {
+    try {
+      const db = getDB();
+      db.runSync(`DELETE FROM quick_register_prefs WHERE status = 'hidden'`);
+      loadQuickPresetPrefs();
+    } catch (e) {
+      console.warn('Restore hidden presets error:', e);
+    }
+  };
+
+  const handleQuickPresetMenu = (preset: QuickPresetItem, label: string) => {
+    Alert.alert(
+      label,
+      'Choose an action for this shortcut:',
+      [
+        {
+          text: 'Enter New Amount (Keypad)',
+          onPress: () => handleOpenPresetKeypad(preset),
+        },
+        {
+          text: preset.isPinned ? 'Unpin Shortcut' : 'Pin to Front',
+          onPress: () => togglePinQuickPreset(preset),
+        },
+        {
+          text: preset.variableAmount ? 'Switch to 1-Tap Fixed Amount' : 'Switch to Variable Amount (Keypad)',
+          onPress: () => toggleVariableQuickPreset(preset),
+        },
+        {
+          text: 'Hide Shortcut',
+          style: 'destructive',
+          onPress: () => hideQuickPreset(preset),
+        },
+        { text: 'Cancel', style: 'cancel' },
+      ]
+    );
+  };
+
+  const handleQuickRegisterPreset = async (preset: QuickPresetItem) => {
+    if (preset.variableAmount) {
+      handleOpenPresetKeypad(preset);
+      return;
+    }
     const now = new Date();
     const pad = (n: number) => n.toString().padStart(2, '0');
     const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
@@ -730,21 +953,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     const cat = categories.find((c) => c.id === preset.category_id);
     const sub = cat?.subcategories?.find((s) => s.id === preset.subcategory_id);
     const label = sub?.name || cat?.name || preset.note || (preset.type === 'expense' ? 'Out' : 'In');
-
-    if (quickToastTimerRef.current) clearTimeout(quickToastTimerRef.current);
-    setQuickRegisterToast({
-      txId,
-      label,
-      amount: preset.amount,
-      currency: preset.currency,
-      type: preset.type,
-    });
-    quickToastTimerRef.current = setTimeout(() => {
-      setQuickRegisterToast(null);
-    }, 4500);
+    showQuickLoggedToast(txId, label, preset.amount, preset.currency, preset.type);
   };
 
-  const handleEditQuickPreset = (preset: (typeof quickRegisterPresets)[number]) => {
+  const handleEditQuickPreset = (preset: QuickPresetItem) => {
     setActiveTxType(preset.type);
     setAmountStr(preset.amount.toString());
     setSelectedWalletId(preset.wallet_id);
@@ -1096,6 +1308,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           baseCurrency={curr}
           theme={theme}
           onPayBill={payRecurringBill}
+          onSkipBill={skipRecurringBill}
           onNavigateToCalendar={(dateStr) => {
             setSelectedCalendarDate(dateStr);
             onNavigateTab?.('calendar');
@@ -1826,94 +2039,130 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         )}
 
         {/* QUICK REGISTER (1-TAP FREQUENT SHORTCUTS BELOW TODAY'S ACTIVITY) */}
-        {quickRegisterPresets.length > 0 && (
+        {(quickRegisterPresets.length > 0 || hiddenPresetKeys.size > 0) && (
           <View style={{ gap: 8, marginTop: 4 }}>
             <View style={styles.recentHeaderRow}>
               <Text style={[styles.recentSectionTitle, { color: theme.onSurface }]}>
                 Quick Register
               </Text>
-              <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.onSurfaceVariant }}>
-                Tap to log • Hold or ✏️ to edit
-              </Text>
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 10, paddingVertical: 2 }}
-            >
-              {quickRegisterPresets.map((preset) => {
-                const cat = categories.find((c) => c.id === preset.category_id);
-                const sub = cat?.subcategories?.find((s) => s.id === preset.subcategory_id);
-                const wallet = wallets.find((w) => w.id === preset.wallet_id);
-                const isExp = preset.type === 'expense';
-                const label = sub?.name || cat?.name || preset.note || (isExp ? 'Out' : 'In');
-                return (
-                  <TouchableOpacity
-                    key={preset.key}
-                    style={[
-                      {
-                        width: 156,
-                        padding: 11,
-                        borderRadius: M3Shape.medium,
-                        borderWidth: 1,
-                        backgroundColor: theme.cardBg,
-                        borderColor: theme.divider,
-                        gap: 6,
-                      },
-                      M3Elevation.level1,
-                    ]}
-                    onPress={() => handleQuickRegisterPreset(preset)}
-                    onLongPress={() => handleEditQuickPreset(preset)}
-                    activeOpacity={0.75}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <View
-                        style={[
-                          styles.txCatDot,
-                          { width: 28, height: 28, borderRadius: 14, backgroundColor: cat?.color || (isExp ? theme.error : theme.success) },
-                        ]}
-                      >
-                        <MaterialCommunityIcons
-                          name={(cat?.icon as any) || (isExp ? 'arrow-top-right' : 'arrow-bottom-left')}
-                          size={14}
-                          color="#FFFFFF"
-                        />
-                      </View>
-                      <TouchableOpacity
-                        onPress={() => handleEditQuickPreset(preset)}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        style={{
-                          padding: 4,
-                          borderRadius: 12,
-                          backgroundColor: theme.pillBg,
-                        }}
-                        accessibilityLabel={`Edit ${label} preset`}
-                      >
-                        <MaterialCommunityIcons name="pencil-outline" size={14} color={theme.onSurfaceVariant} />
-                      </TouchableOpacity>
-                    </View>
-                    <View style={{ gap: 1 }}>
-                      <Text style={{ fontSize: 13, fontWeight: '700', color: theme.onSurface }} numberOfLines={1}>
-                        {label}
-                      </Text>
-                      <Text style={{ fontSize: 11, fontWeight: '500', color: theme.onSurfaceVariant }} numberOfLines={1}>
-                        {wallet?.name || 'Wallet'}{preset.note && (sub?.name || cat?.name) ? ` • ${preset.note}` : ''}
-                      </Text>
-                    </View>
-                    <Text
-                      style={{
-                        fontSize: 13.5,
-                        fontWeight: '800',
-                        color: isExp ? theme.error : theme.success,
-                      }}
-                      numberOfLines={1}
-                    >
-                      {isExp ? '-' : '+'}{formatCurrency(preset.amount, preset.currency)}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                {hiddenPresetKeys.size > 0 && (
+                  <TouchableOpacity onPress={restoreHiddenQuickPresets} activeOpacity={0.7}>
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.primary }}>
+                      Restore ({hiddenPresetKeys.size})
                     </Text>
                   </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+                )}
+                <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.onSurfaceVariant }}>
+                  Tap: log • Hold: options
+                </Text>
+              </View>
+            </View>
+            {quickRegisterPresets.length > 0 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 10, paddingVertical: 2 }}
+              >
+                {quickRegisterPresets.map((preset) => {
+                  const cat = categories.find((c) => c.id === preset.category_id);
+                  const sub = cat?.subcategories?.find((s) => s.id === preset.subcategory_id);
+                  const wallet = wallets.find((w) => w.id === preset.wallet_id);
+                  const isExp = preset.type === 'expense';
+                  const label = sub?.name || cat?.name || preset.note || (isExp ? 'Out' : 'In');
+                  return (
+                    <TouchableOpacity
+                      key={preset.key}
+                      style={[
+                        {
+                          width: 160,
+                          padding: 11,
+                          borderRadius: M3Shape.medium,
+                          borderWidth: 1,
+                          backgroundColor: theme.cardBg,
+                          borderColor: preset.isPinned ? theme.primary + '66' : theme.divider,
+                          gap: 6,
+                        },
+                        M3Elevation.level1,
+                      ]}
+                      onPress={() => handleQuickRegisterPreset(preset)}
+                      onLongPress={() => handleQuickPresetMenu(preset, label)}
+                      activeOpacity={0.75}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                          <View
+                            style={[
+                              styles.txCatDot,
+                              { width: 28, height: 28, borderRadius: 14, backgroundColor: cat?.color || (isExp ? theme.error : theme.success) },
+                            ]}
+                          >
+                            <MaterialCommunityIcons
+                              name={(cat?.icon as any) || (isExp ? 'arrow-top-right' : 'arrow-bottom-left')}
+                              size={14}
+                              color="#FFFFFF"
+                            />
+                          </View>
+                          {preset.isPinned && (
+                            <MaterialCommunityIcons name="pin" size={13} color={theme.primary} />
+                          )}
+                        </View>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                          <TouchableOpacity
+                            onPress={() => handleOpenPresetKeypad(preset)}
+                            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                            style={{
+                              padding: 4,
+                              borderRadius: 12,
+                              backgroundColor: preset.variableAmount ? theme.primaryContainer : theme.pillBg,
+                            }}
+                            accessibilityLabel={`Enter amount for ${label}`}
+                          >
+                            <MaterialCommunityIcons
+                              name="dialpad"
+                              size={13}
+                              color={preset.variableAmount ? theme.primary : theme.onSurfaceVariant}
+                            />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            onPress={() => handleEditQuickPreset(preset)}
+                            hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                            style={{
+                              padding: 4,
+                              borderRadius: 12,
+                              backgroundColor: theme.pillBg,
+                            }}
+                            accessibilityLabel={`Edit ${label} preset`}
+                          >
+                            <MaterialCommunityIcons name="pencil-outline" size={13} color={theme.onSurfaceVariant} />
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                      <View style={{ gap: 1 }}>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: theme.onSurface }} numberOfLines={1}>
+                          {label}
+                        </Text>
+                        <Text style={{ fontSize: 11, fontWeight: '500', color: theme.onSurfaceVariant }} numberOfLines={1}>
+                          {wallet?.name || 'Wallet'}{preset.note && (sub?.name || cat?.name) ? ` • ${preset.note}` : ''}
+                        </Text>
+                      </View>
+                      <Text
+                        style={{
+                          fontSize: 13.5,
+                          fontWeight: '800',
+                          color: preset.variableAmount ? theme.primary : (isExp ? theme.error : theme.success),
+                        }}
+                        numberOfLines={1}
+                      >
+                        {preset.variableAmount
+                          ? 'Enter amount →'
+                          : `${isExp ? '-' : '+'}${formatCurrency(preset.amount, preset.currency)}`}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
           </View>
         )}
       </ScrollView>
@@ -2243,27 +2492,66 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             ]}
           >
             <View style={styles.keypadSheetHeader}>
-              <View style={[styles.keypadTypeToggle, { backgroundColor: theme.pillBg }]}>
-                {(
-                  [
-                    { key: 'expense', label: 'Out ↗', color: theme.error },
-                    { key: 'income', label: 'In ↙', color: theme.success },
-                  ] as const
-                ).map((t) => {
-                  const active = keypadType === t.key;
-                  return (
-                    <TouchableOpacity
-                      key={t.key}
-                      style={[styles.keypadTypePill, active && { backgroundColor: t.color }]}
-                      onPress={() => setKeypadType(t.key)}
-                    >
-                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: active ? '#FFFFFF' : theme.onSurfaceVariant }}>
-                        {t.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              {keypadPreset ? (
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, marginRight: 8 }}>
+                  {(() => {
+                    const pCat = categories.find((c) => c.id === keypadPreset.category_id);
+                    const pSub = pCat?.subcategories?.find((s) => s.id === keypadPreset.subcategory_id);
+                    const pLabel = pSub?.name || pCat?.name || keypadPreset.note || (keypadPreset.type === 'expense' ? 'Out' : 'In');
+                    return (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: M3Shape.full,
+                          backgroundColor: keypadPreset.type === 'expense' ? theme.errorContainer : theme.successContainer,
+                        }}
+                      >
+                        <MaterialCommunityIcons
+                          name={(pCat?.icon as any) || 'flash'}
+                          size={15}
+                          color={keypadPreset.type === 'expense' ? theme.error : theme.success}
+                        />
+                        <Text
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: '800',
+                            color: keypadPreset.type === 'expense' ? theme.onErrorContainer : theme.onSuccessContainer,
+                          }}
+                          numberOfLines={1}
+                        >
+                          {pLabel}
+                        </Text>
+                      </View>
+                    );
+                  })()}
+                </View>
+              ) : (
+                <View style={[styles.keypadTypeToggle, { backgroundColor: theme.pillBg }]}>
+                  {(
+                    [
+                      { key: 'expense', label: 'Out ↗', color: theme.error },
+                      { key: 'income', label: 'In ↙', color: theme.success },
+                    ] as const
+                  ).map((t) => {
+                    const active = keypadType === t.key;
+                    return (
+                      <TouchableOpacity
+                        key={t.key}
+                        style={[styles.keypadTypePill, active && { backgroundColor: t.color }]}
+                        onPress={() => setKeypadType(t.key)}
+                      >
+                        <Text style={{ fontSize: 12.5, fontWeight: '800', color: active ? '#FFFFFF' : theme.onSurfaceVariant }}>
+                          {t.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
 
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <TouchableOpacity
@@ -2279,7 +2567,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.keypadIconBtn, { backgroundColor: theme.pillBg }]}
-                  onPress={() => setKeypadSheetVisible(false)}
+                  onPress={() => {
+                    setKeypadPreset(null);
+                    setKeypadSheetVisible(false);
+                  }}
                   accessibilityLabel="Close keypad"
                 >
                   <MaterialCommunityIcons name="close" size={18} color={theme.onSurface} />
@@ -2397,11 +2688,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
 
             <TouchableOpacity
               style={[styles.keypadContinueBtn, { backgroundColor: keypadType === 'expense' ? theme.error : theme.success }, M3Elevation.level1]}
-              onPress={() => handleOpenRecordFlow(keypadType)}
+              onPress={() => {
+                if (keypadPreset) {
+                  handleSaveKeypadPreset();
+                } else {
+                  handleOpenRecordFlow(keypadType);
+                }
+              }}
               activeOpacity={0.85}
             >
-              <Text style={styles.keypadContinueText}>Continue â€¢ {keypadType === 'expense' ? 'Out ↗' : 'In ↙'}</Text>
-              <MaterialCommunityIcons name="arrow-right" size={18} color="#FFFFFF" />
+              <Text style={styles.keypadContinueText}>
+                {keypadPreset
+                  ? (() => {
+                      const pCat = categories.find((c) => c.id === keypadPreset.category_id);
+                      const pSub = pCat?.subcategories?.find((s) => s.id === keypadPreset.subcategory_id);
+                      const pLabel = pSub?.name || pCat?.name || keypadPreset.note || (keypadPreset.type === 'expense' ? 'Out' : 'In');
+                      return `Save • ${pLabel}`;
+                    })()
+                  : `Continue • ${keypadType === 'expense' ? 'Out ↗' : 'In ↙'}`}
+              </Text>
+              <MaterialCommunityIcons name={keypadPreset ? 'check' : 'arrow-right'} size={18} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
         </View>
