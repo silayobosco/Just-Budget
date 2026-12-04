@@ -19,6 +19,13 @@ export interface BackupData {
   budgets?: BudgetLimit[];
   debts?: DebtItem[];
   debt_settlements?: DebtSettlement[];
+  quick_register_prefs?: {
+    preset_key: string;
+    status: string;
+    payload?: string | null;
+    variable_amount?: number | null;
+    updated_at?: string | null;
+  }[];
 }
 
 export const exportBackupData = async (passphrase?: string): Promise<boolean> => {
@@ -40,6 +47,14 @@ export const exportBackupData = async (passphrase?: string): Promise<boolean> =>
   const budgets = db.getAllSync<BudgetLimit>(`SELECT * FROM budgets`);
   const debts = db.getAllSync<DebtItem>(`SELECT * FROM debts`);
   const debt_settlements = db.getAllSync<DebtSettlement>(`SELECT * FROM debt_settlements`);
+  let quick_register_prefs: BackupData['quick_register_prefs'] = [];
+  try {
+    quick_register_prefs = db.getAllSync<NonNullable<BackupData['quick_register_prefs']>[number]>(
+      `SELECT preset_key, status, payload, variable_amount, updated_at FROM quick_register_prefs`
+    );
+  } catch {
+    quick_register_prefs = [];
+  }
 
   const backup: BackupData = {
     app: 'just budget',
@@ -55,6 +70,7 @@ export const exportBackupData = async (passphrase?: string): Promise<boolean> =>
     budgets,
     debts,
     debt_settlements,
+    quick_register_prefs,
   };
 
   let fileData = JSON.stringify(backup, null, 2);
@@ -184,6 +200,11 @@ export const restoreFromBackupContentAsync = async (
       db.runSync(`DELETE FROM wallets`);
       db.runSync(`DELETE FROM budget_cycles`);
       db.runSync(`DELETE FROM settings`);
+      try {
+        db.runSync(`DELETE FROM quick_register_prefs`);
+      } catch {
+        // Table may not exist on legacy DBs before init
+      }
 
       // Restore settings
       if (parsed.settings) {
@@ -361,6 +382,32 @@ export const restoreFromBackupContentAsync = async (
               s.created_debt_id || null,
               s.currency,
               s.created_at || new Date().toISOString(),
+            ]
+          );
+        }
+      }
+
+      // Restore quick register shortcut preferences
+      if (parsed.quick_register_prefs && parsed.quick_register_prefs.length > 0) {
+        db.runSync(
+          `CREATE TABLE IF NOT EXISTS quick_register_prefs (
+            preset_key TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            payload TEXT,
+            variable_amount INTEGER DEFAULT 0,
+            updated_at TEXT
+          )`
+        );
+        for (const pref of parsed.quick_register_prefs) {
+          db.runSync(
+            `INSERT OR REPLACE INTO quick_register_prefs (preset_key, status, payload, variable_amount, updated_at)
+             VALUES (?, ?, ?, ?, ?)`,
+            [
+              pref.preset_key,
+              pref.status,
+              pref.payload ?? null,
+              pref.variable_amount ?? 0,
+              pref.updated_at ?? new Date().toISOString(),
             ]
           );
         }

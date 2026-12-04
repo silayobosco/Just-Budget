@@ -1382,6 +1382,9 @@ export const WalletsScreen: React.FC = () => {
 
                     const subtitle = [
                       sub ? cat?.name : null,
+                      isOutgoingTransfer && (tx.tax_amount || 0) > 0
+                        ? `Fee: ${formatCurrency(tx.tax_amount || 0, settings.base_currency)}`
+                        : null,
                       tx.time || null,
                       tx.note || null,
                     ]
@@ -1390,6 +1393,10 @@ export const WalletsScreen: React.FC = () => {
 
                     const isPositive = tx.type === 'income' || isIncomingTransfer;
                     const amountColor = isPositive ? theme.success : theme.error;
+                    const rawTxAmt = tx.amount || tx.base_amount || 0;
+                    const displayTxAmt = isIncomingTransfer
+                      ? Math.max(0, rawTxAmt - (tx.tax_amount || 0))
+                      : rawTxAmt;
 
                     return (
                       <TouchableOpacity
@@ -1440,7 +1447,7 @@ export const WalletsScreen: React.FC = () => {
                             { color: amountColor },
                           ]}
                         >
-                          {isPositive ? '+' : '-'}{formatCurrency(tx.amount || tx.base_amount || 0, settings.base_currency)}
+                          {isPositive ? '+' : '-'}{formatCurrency(displayTxAmt, settings.base_currency)}
                         </Text>
                       </TouchableOpacity>
                     );

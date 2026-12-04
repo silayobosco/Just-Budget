@@ -151,6 +151,14 @@ export const initDatabase = async () => {
       currency TEXT NOT NULL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS quick_register_prefs (
+      preset_key TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      payload TEXT,
+      variable_amount INTEGER DEFAULT 0,
+      updated_at TEXT
+    );
   `);
 
   // Safe migrations for table changes

@@ -231,6 +231,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [variablePresetKeys, setVariablePresetKeys] = useState<Set<string>>(new Set());
   const [keypadPreset, setKeypadPreset] = useState<QuickPresetItem | null>(null);
 
+  // New Custom Quick Shortcut Modal State
+  const [newShortcutModalVisible, setNewShortcutModalVisible] = useState(false);
+  const [newShortcutType, setNewShortcutType] = useState<'expense' | 'income'>('expense');
+  const [newShortcutCategoryId, setNewShortcutCategoryId] = useState<string>('');
+  const [newShortcutSubcategoryId, setNewShortcutSubcategoryId] = useState<string>('');
+  const [newShortcutWalletId, setNewShortcutWalletId] = useState<string>('');
+  const [newShortcutVariable, setNewShortcutVariable] = useState<boolean>(false);
+  const [newShortcutAmountStr, setNewShortcutAmountStr] = useState<string>('');
+  const [newShortcutNote, setNewShortcutNote] = useState<string>('');
+
   const loadQuickPresetPrefs = React.useCallback(() => {
     try {
       const db = getDB();
@@ -964,6 +974,62 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     setPrefilledSubcategoryId(preset.subcategory_id);
     setPrefilledNote(preset.note);
     setDetailsModalVisible(true);
+  };
+
+  const handleOpenNewShortcutModal = () => {
+    const defaultType: 'expense' | 'income' = 'expense';
+    const firstCat = categories.find(
+      (c) => c.type === defaultType && c.id !== 'cat-loans-out' && c.id !== 'cat-loans-in'
+    );
+    setNewShortcutType(defaultType);
+    setNewShortcutCategoryId(firstCat?.id || '');
+    setNewShortcutSubcategoryId('');
+    setNewShortcutWalletId(selectedWalletId || wallets[0]?.id || '');
+    setNewShortcutVariable(false);
+    setNewShortcutAmountStr('');
+    setNewShortcutNote('');
+    setNewShortcutModalVisible(true);
+  };
+
+  const handleSaveNewShortcut = () => {
+    const walletId = newShortcutWalletId || wallets[0]?.id;
+    if (!walletId) {
+      Alert.alert('Select Wallet', 'Please create or select a wallet first.');
+      return;
+    }
+    const amt = newShortcutAmountStr.trim() ? parseCleanNumber(newShortcutAmountStr) : 0;
+    if (!newShortcutVariable && (isNaN(amt) || amt <= 0)) {
+      Alert.alert('Enter Amount', 'Enter a fixed amount or switch to Variable (Keypad) mode.');
+      return;
+    }
+    const safeAmt = !isNaN(amt) && amt > 0 ? amt : 0;
+    const nowIso = new Date().toISOString();
+    const key = `custom|${Date.now()}`;
+    const preset: QuickPresetItem = {
+      key,
+      type: newShortcutType,
+      amount: safeAmt,
+      currency: curr,
+      wallet_id: walletId,
+      category_id: newShortcutCategoryId || undefined,
+      subcategory_id: newShortcutSubcategoryId || undefined,
+      note: newShortcutNote.trim() || undefined,
+      count: 1,
+      lastDate: formatLocalDate(new Date()),
+      isPinned: true,
+      variableAmount: newShortcutVariable,
+    };
+    try {
+      const db = getDB();
+      db.runSync(
+        `INSERT OR REPLACE INTO quick_register_prefs (preset_key, status, payload, variable_amount, updated_at) VALUES (?, 'pinned', ?, ?, ?)`,
+        [key, JSON.stringify(preset), newShortcutVariable ? 1 : 0, nowIso]
+      );
+      loadQuickPresetPrefs();
+      setNewShortcutModalVisible(false);
+    } catch (e) {
+      console.warn('Save custom shortcut error:', e);
+    }
   };
 
   // Quick Add Wallet
@@ -1774,7 +1840,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
               {nextBill ? formatCurrency(nextBill.amount, nextBill.currency || curr) : 'None'}
             </Text>
             <Text style={[styles.glanceSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
-              {nextBill ? `${nextBill.name} â€¢ ${nextBill.next_due_date}` : 'No active bills'}
+              {nextBill ? `${nextBill.name} • ${nextBill.next_due_date}` : 'No active bills'}
             </Text>
           </TouchableOpacity>
         </ScrollView>
@@ -1974,7 +2040,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 tx.note || null,
               ]
                 .filter(Boolean)
-                .join(' â€¢ ');
+                .join(' • ');
 
               const effectiveAmt = isExp ? getEffectiveAmount(tx) : tx.amount;
               const isSplit = isExp && effectiveAmt < tx.amount - 0.01;
@@ -2039,7 +2105,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         )}
 
         {/* QUICK REGISTER (1-TAP FREQUENT SHORTCUTS BELOW TODAY'S ACTIVITY) */}
-        {(quickRegisterPresets.length > 0 || hiddenPresetKeys.size > 0) && (
+        {(quickRegisterPresets.length > 0 || hiddenPresetKeys.size > 0 || wallets.length > 0) && (
           <View style={{ gap: 8, marginTop: 4 }}>
             <View style={styles.recentHeaderRow}>
               <Text style={[styles.recentSectionTitle, { color: theme.onSurface }]}>
@@ -2058,13 +2124,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 </Text>
               </View>
             </View>
-            {quickRegisterPresets.length > 0 && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 10, paddingVertical: 2 }}
-              >
-                {quickRegisterPresets.map((preset) => {
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10, paddingVertical: 2 }}
+            >
+              {quickRegisterPresets.map((preset) => {
                   const cat = categories.find((c) => c.id === preset.category_id);
                   const sub = cat?.subcategories?.find((s) => s.id === preset.subcategory_id);
                   const wallet = wallets.find((w) => w.id === preset.wallet_id);
@@ -2161,8 +2226,40 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                     </TouchableOpacity>
                   );
                 })}
+                <TouchableOpacity
+                  style={{
+                    width: 124,
+                    padding: 11,
+                    borderRadius: M3Shape.medium,
+                    borderWidth: 1,
+                    borderStyle: 'dashed',
+                    borderColor: theme.primary + '88',
+                    backgroundColor: theme.cardBg,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                  onPress={handleOpenNewShortcutModal}
+                  activeOpacity={0.75}
+                  accessibilityLabel="New quick shortcut"
+                >
+                  <View
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 16,
+                      backgroundColor: theme.primaryContainer,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <MaterialCommunityIcons name="plus" size={18} color={theme.primary} />
+                  </View>
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.primary, textAlign: 'center' }}>
+                    New Shortcut
+                  </Text>
+                </TouchableOpacity>
               </ScrollView>
-            )}
           </View>
         )}
       </ScrollView>
@@ -2633,7 +2730,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                     >
                       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: w.color }} />
                       <Text style={[styles.chipText, { color: isSelected ? theme.onPrimaryContainer : theme.onSurface, fontWeight: isSelected ? '800' : '600' }]}>
-                        {w.name} â€¢ {formatCurrency(w.current_balance, curr)}
+                        {w.name} • {formatCurrency(w.current_balance, curr)}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -2751,6 +2848,243 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         onManageCategories={() => setCategoryModalVisible(true)}
         onAddSubcategory={addSubcategory}
       />
+
+      {/* NEW CUSTOM QUICK SHORTCUT MODAL */}
+      <Modal
+        visible={newShortcutModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNewShortcutModalVisible(false)}
+      >
+        <View style={styles.quickTargetOverlay}>
+          <View style={[styles.quickTargetBox, { backgroundColor: theme.surface, maxHeight: '85%' }, M3Elevation.level3]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <Text style={[styles.quickTargetTitle, { color: theme.onSurface }]}>New Quick Shortcut</Text>
+              <TouchableOpacity onPress={() => setNewShortcutModalVisible(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <MaterialCommunityIcons name="close" size={20} color={theme.onSurfaceVariant} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 6 }}>
+              {/* Direction */}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {(
+                  [
+                    { key: 'expense', label: 'Out ↗', color: theme.error, bg: theme.errorContainer, fg: theme.onErrorContainer },
+                    { key: 'income', label: 'In ↙', color: theme.success, bg: theme.successContainer, fg: theme.onSuccessContainer },
+                  ] as const
+                ).map((opt) => {
+                  const active = newShortcutType === opt.key;
+                  return (
+                    <TouchableOpacity
+                      key={opt.key}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 8,
+                        borderRadius: M3Shape.full,
+                        alignItems: 'center',
+                        backgroundColor: active ? opt.bg : theme.pillBg,
+                        borderWidth: 1,
+                        borderColor: active ? opt.color : theme.divider,
+                      }}
+                      onPress={() => {
+                        setNewShortcutType(opt.key);
+                        const first = categories.find(
+                          (c) => c.type === opt.key && c.id !== 'cat-loans-out' && c.id !== 'cat-loans-in'
+                        );
+                        setNewShortcutCategoryId(first?.id || '');
+                        setNewShortcutSubcategoryId('');
+                      }}
+                    >
+                      <Text style={{ fontSize: 13, fontWeight: '800', color: active ? opt.fg : theme.onSurfaceVariant }}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Category */}
+              <View style={{ gap: 6 }}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: theme.onSurfaceVariant, letterSpacing: 0.5 }}>CATEGORY</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                  {categories
+                    .filter((c) => c.type === newShortcutType && c.id !== 'cat-loans-out' && c.id !== 'cat-loans-in')
+                    .map((cat) => {
+                      const active = newShortcutCategoryId === cat.id;
+                      return (
+                        <TouchableOpacity
+                          key={cat.id}
+                          onPress={() => {
+                            setNewShortcutCategoryId(cat.id);
+                            setNewShortcutSubcategoryId('');
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 6,
+                            paddingHorizontal: 10,
+                            paddingVertical: 7,
+                            borderRadius: M3Shape.full,
+                            backgroundColor: active ? theme.primaryContainer : theme.pillBg,
+                            borderWidth: 1,
+                            borderColor: active ? theme.primary : theme.divider,
+                          }}
+                        >
+                          <MaterialCommunityIcons name={(cat.icon as any) || 'tag-outline'} size={14} color={cat.color} />
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: active ? theme.onPrimaryContainer : theme.onSurface }}>
+                            {cat.name}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                </ScrollView>
+              </View>
+
+              {/* Subcategory (if selected category has subcategories) */}
+              {(() => {
+                const selCat = categories.find((c) => c.id === newShortcutCategoryId);
+                if (!selCat?.subcategories || selCat.subcategories.length === 0) return null;
+                return (
+                  <View style={{ gap: 6 }}>
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: theme.onSurfaceVariant, letterSpacing: 0.5 }}>SUBCATEGORY (OPTIONAL)</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                      {selCat.subcategories.map((sub) => {
+                        const active = newShortcutSubcategoryId === sub.id;
+                        return (
+                          <TouchableOpacity
+                            key={sub.id}
+                            onPress={() => setNewShortcutSubcategoryId(active ? '' : sub.id)}
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 6,
+                              borderRadius: M3Shape.full,
+                              backgroundColor: active ? theme.primaryContainer : theme.pillBg,
+                              borderWidth: 1,
+                              borderColor: active ? theme.primary : theme.divider,
+                            }}
+                          >
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: active ? theme.onPrimaryContainer : theme.onSurface }}>
+                              {sub.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                );
+              })()}
+
+              {/* Wallet */}
+              <View style={{ gap: 6 }}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: theme.onSurfaceVariant, letterSpacing: 0.5 }}>WALLET</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                  {wallets.map((w) => {
+                    const active = newShortcutWalletId === w.id;
+                    return (
+                      <TouchableOpacity
+                        key={w.id}
+                        onPress={() => setNewShortcutWalletId(w.id)}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                          paddingHorizontal: 10,
+                          paddingVertical: 7,
+                          borderRadius: M3Shape.full,
+                          backgroundColor: active ? theme.primaryContainer : theme.pillBg,
+                          borderWidth: 1,
+                          borderColor: active ? theme.primary : theme.divider,
+                        }}
+                      >
+                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: w.color }} />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: active ? theme.onPrimaryContainer : theme.onSurface }}>
+                          {w.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              {/* Fixed vs Variable Mode */}
+              <View style={{ gap: 6 }}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: theme.onSurfaceVariant, letterSpacing: 0.5 }}>TAP ACTION</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {(
+                    [
+                      { key: false, label: '1-Tap Fixed Amount' },
+                      { key: true, label: 'Variable (Keypad)' },
+                    ] as const
+                  ).map((mode) => {
+                    const active = newShortcutVariable === mode.key;
+                    return (
+                      <TouchableOpacity
+                        key={String(mode.key)}
+                        onPress={() => setNewShortcutVariable(mode.key)}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 8,
+                          borderRadius: M3Shape.medium,
+                          alignItems: 'center',
+                          backgroundColor: active ? theme.primaryContainer : theme.pillBg,
+                          borderWidth: 1,
+                          borderColor: active ? theme.primary : theme.divider,
+                        }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: active ? theme.onPrimaryContainer : theme.onSurfaceVariant }}>
+                          {mode.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Amount (for Fixed Mode) */}
+              {!newShortcutVariable && (
+                <View style={[styles.quickTargetInputWrap, { backgroundColor: theme.pillBg, borderColor: theme.divider }]}>
+                  <Text style={[styles.quickTargetCurrency, { color: newShortcutType === 'income' ? theme.success : theme.error }]}>
+                    {curr}
+                  </Text>
+                  <TextInput
+                    style={[styles.quickTargetInput, { color: theme.onSurface }]}
+                    value={newShortcutAmountStr}
+                    onChangeText={(t) => setNewShortcutAmountStr(formatTypingNumber(t))}
+                    placeholder="0"
+                    placeholderTextColor={theme.onSurfaceVariant}
+                    keyboardType="numeric"
+                  />
+                </View>
+              )}
+
+              {/* Optional Note / Label */}
+              <TextInput
+                style={[styles.quickModalInput, { backgroundColor: theme.pillBg, color: theme.onSurface, marginBottom: 0 }]}
+                value={newShortcutNote}
+                onChangeText={setNewShortcutNote}
+                placeholder="Label / Note (optional, e.g. Morning Coffee)"
+                placeholderTextColor={theme.onSurfaceVariant}
+              />
+            </ScrollView>
+
+            <View style={[styles.quickTargetBtnRow, { marginTop: 10 }]}>
+              <TouchableOpacity
+                style={[styles.quickTargetCancelBtn, { backgroundColor: theme.pillBg }]}
+                onPress={() => setNewShortcutModalVisible(false)}
+              >
+                <Text style={[styles.quickTargetBtnText, { color: theme.onSurface }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.quickTargetSaveBtn, { backgroundColor: theme.primary }]}
+                onPress={handleSaveNewShortcut}
+              >
+                <Text style={[styles.quickTargetBtnText, { color: theme.onPrimary }]}>Pin Shortcut</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* QUICK TARGET EDIT DIALOGUE (TRIGGERED ON LONG PRESS OF INCOME GOAL OR BUDGET CAP) */}
       <Modal
