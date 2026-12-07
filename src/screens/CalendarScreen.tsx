@@ -43,6 +43,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
     transactions,
     recurringBills,
     payRecurringBill,
+    skipRecurringBill,
     categories,
     wallets,
     debts,
@@ -1002,6 +1003,22 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
           text: 'Record Now',
           onPress: async () => {
             await payRecurringBill(bill, dateStr);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSkipBillPrompt = (bill: RecurringBill) => {
+    Alert.alert(
+      'Skip This Cycle?',
+      `Skip "${bill.name}" and move it to the next ${bill.frequency} due date without recording a transaction?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Skip Cycle',
+          onPress: async () => {
+            await skipRecurringBill(bill);
           },
         },
       ]
@@ -2033,20 +2050,40 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
                           </Text>
 
                           {occ.isOriginalNextDue && (
-                            <TouchableOpacity
-                              style={[
-                                styles.payBillSmallBtn,
-                                { backgroundColor: occ.isOverdue ? theme.error : theme.primary },
-                              ]}
-                              onPress={() => handlePayBillPrompt(b, occ.date)}
-                              activeOpacity={0.75}
-                              accessibilityLabel={`Record bill ${b.name}`}
-                            >
-                              <MaterialCommunityIcons name="check" size={12} color="#FFFFFF" />
-                              <Text style={styles.payBillSmallBtnText}>
-                                {isIncome ? 'Receive' : 'Record'}
-                              </Text>
-                            </TouchableOpacity>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <TouchableOpacity
+                                style={[
+                                  styles.payBillSmallBtn,
+                                  {
+                                    backgroundColor: theme.pillBg,
+                                    borderWidth: 1,
+                                    borderColor: theme.divider,
+                                  },
+                                ]}
+                                onPress={() => handleSkipBillPrompt(b)}
+                                activeOpacity={0.75}
+                                accessibilityLabel={`Skip bill ${b.name}`}
+                              >
+                                <MaterialCommunityIcons name="skip-next-outline" size={12} color={theme.onSurfaceVariant} />
+                                <Text style={[styles.payBillSmallBtnText, { color: theme.onSurfaceVariant }]}>
+                                  Skip
+                                </Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={[
+                                  styles.payBillSmallBtn,
+                                  { backgroundColor: occ.isOverdue ? theme.error : theme.primary },
+                                ]}
+                                onPress={() => handlePayBillPrompt(b, occ.date)}
+                                activeOpacity={0.75}
+                                accessibilityLabel={`Record bill ${b.name}`}
+                              >
+                                <MaterialCommunityIcons name="check" size={12} color="#FFFFFF" />
+                                <Text style={styles.payBillSmallBtnText}>
+                                  {isIncome ? 'Receive' : 'Record'}
+                                </Text>
+                              </TouchableOpacity>
+                            </View>
                           )}
                         </View>
                       </View>

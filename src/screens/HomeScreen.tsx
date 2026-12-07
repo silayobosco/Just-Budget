@@ -33,7 +33,7 @@ import { TabType } from '../components/BottomTabs';
 // Safe arithmetic evaluator for basic calculation on dialpad
 export const evaluateMathExpression = (expr: string): number => {
   if (!expr) return 0;
-  let clean = expr.replace(/Ã—/g, '*').replace(/Ã·/g, '/').replace(/,/g, '');
+  let clean = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/,/g, '');
   clean = clean.replace(/[+\-*/.]+$/, '').trim();
   if (!clean) return 0;
   try {
@@ -365,7 +365,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       setAmountSelection({ start: 1, end: 1 });
       return;
     }
-    const cleaned = text.replace(/[*]/g, 'Ã—').replace(/[/]/g, 'Ã·').replace(/[^0-9.+Ã—Ã·\- ,]/g, '');
+    const cleaned = text.replace(/[*]/g, '×').replace(/[/]/g, '÷').replace(/[^0-9.+×÷\- ,]/g, '');
     const formatted = formatTypingNumber(cleaned);
     setAmountStr(formatted || '0');
   };
@@ -438,10 +438,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       return;
     }
 
-    // Basic calculation operators (+, -, Ã—, Ã·)
-    if (['+', '-', 'Ã—', 'Ã·'].includes(val)) {
+    // Basic calculation operators (+, -, ×, ÷)
+    if (['+', '-', '×', '÷'].includes(val)) {
       // If trailing operator already exists, replace it
-      const operatorRegex = / [+\-Ã—Ã·] $/;
+      const operatorRegex = / [+\-×÷] $/;
       if (operatorRegex.test(amountStr)) {
         const next = amountStr.replace(operatorRegex, ` ${val} `);
         setAmountStr(next);
@@ -449,7 +449,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         return;
       }
       // If equation already has a first number and operator, solve first then chain operator
-      if (/[0-9] [+\-Ã—Ã·] [0-9]/.test(amountStr)) {
+      if (/[0-9] [+\-×÷] [0-9]/.test(amountStr)) {
         const result = evaluateMathExpression(amountStr);
         const next = `${formatTypingNumber(result.toString())} ${val} `;
         setAmountStr(next);
@@ -465,7 +465,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
 
     if (val === '.') {
       // Check last number segment in amountStr
-      const parts = amountStr.split(/ [+\-Ã—Ã·] /);
+      const parts = amountStr.split(/ [+\-×÷] /);
       const lastPart = parts[parts.length - 1] || '';
       if (lastPart.includes('.')) {
         const selectedText = amountStr.slice(curStart, curEnd);
@@ -495,7 +495,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     const cleanCandidate = rawCandidate.replace(/,/g, '');
 
     // Check decimal constraint on current number segment
-    const segments = cleanCandidate.split(/ [+\-Ã—Ã·] /);
+    const segments = cleanCandidate.split(/ [+\-×÷] /);
     const currentSegment = segments[segments.length - 1] || '';
     const decParts = currentSegment.split('.');
     if (decParts.length === 2 && decParts[1].length > 2) return;
@@ -519,8 +519,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   };
 
   // Math calculation properties
-  const hasOperator = useMemo(() => /[+\-Ã—Ã·]/.test(amountStr), [amountStr]);
-  const isEquationReady = useMemo(() => /[0-9] [+\-Ã—Ã·] [0-9]/.test(amountStr), [amountStr]);
+  const hasOperator = useMemo(() => /[+\-×÷]/.test(amountStr), [amountStr]);
+  const isEquationReady = useMemo(() => /[0-9] [+\-×÷] [0-9]/.test(amountStr), [amountStr]);
   const evaluatedAmount = useMemo(() => evaluateMathExpression(amountStr), [amountStr]);
   const parsedAmount = evaluatedAmount;
 
@@ -546,8 +546,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       ];
     }
     return [
-      ['1', '2', '3', 'Ã·'],
-      ['4', '5', '6', 'Ã—'],
+      ['1', '2', '3', '÷'],
+      ['4', '5', '6', '×'],
       ['7', '8', '9', '-'],
       ['.', '0', 'backspace', isEquationReady ? '=' : '+'],
     ];
@@ -2752,7 +2752,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 <View key={rIdx} style={[styles.dialRow, { marginBottom: dialRowMargin }]}>
                   {row.map((keyVal) => {
                     const isBackspace = keyVal === 'backspace';
-                    const isOperator = ['+', '-', 'Ã—', 'Ã·'].includes(keyVal);
+                    const isOperator = ['+', '-', '×', '÷'].includes(keyVal);
                     const isEquals = keyVal === '=';
                     return (
                       <TouchableOpacity

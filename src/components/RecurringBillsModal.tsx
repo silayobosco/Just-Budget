@@ -42,6 +42,7 @@ export const RecurringBillsModal: React.FC<RecurringBillsModalProps> = ({ visibl
     updateRecurringBill,
     deleteRecurringBill,
     payRecurringBill,
+    skipRecurringBill,
     categories,
     wallets,
     settings,
@@ -188,6 +189,22 @@ export const RecurringBillsModal: React.FC<RecurringBillsModalProps> = ({ visibl
           onPress: async () => {
             await payRecurringBill(bill);
             Alert.alert(isIncome ? 'Received' : 'Paid', `${bill.name} recorded and next due date updated!`);
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSkip = (bill: RecurringBill) => {
+    Alert.alert(
+      `Skip ${bill.name}?`,
+      `Skip this cycle and move "${bill.name}" to its next ${bill.frequency} due date without recording a transaction?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Skip Cycle',
+          onPress: async () => {
+            await skipRecurringBill(bill);
           },
         },
       ]
@@ -736,6 +753,14 @@ export const RecurringBillsModal: React.FC<RecurringBillsModalProps> = ({ visibl
                           >
                             <MaterialCommunityIcons name="check" size={16} color={theme.onSuccessContainer} />
                             <Text style={[styles.payNowText, { color: theme.onSuccessContainer }]}>Pay & Record</Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={[styles.smallIconBtn, { backgroundColor: theme.pillBg }]}
+                            onPress={() => handleSkip(bill)}
+                            accessibilityLabel={`Skip cycle for ${bill.name}`}
+                          >
+                            <MaterialCommunityIcons name="skip-next-outline" size={16} color={theme.onSurface} />
                           </TouchableOpacity>
 
                           <TouchableOpacity

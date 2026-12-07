@@ -225,6 +225,24 @@ export const initDatabase = async () => {
   // Run migrations & ensure defaults
   ensureDefaultExpenseCategories(db);
   ensureDefaultIncomeCategories(db);
+
+  // Retroactively categorize legacy uncategorized loan settlement transactions under Loans
+  try {
+    db.runSync(
+      `UPDATE transactions
+       SET category_id = CASE WHEN type = 'income' THEN 'cat-loans-in' ELSE 'cat-loans-out' END
+       WHERE (category_id IS NULL OR category_id = '')
+         AND type IN ('expense', 'income')
+         AND (
+           note LIKE 'Loan settlement (%'
+           OR note LIKE 'Loan Repaid:%'
+           OR note LIKE 'Loan Paid:%'
+           OR id IN (SELECT transaction_id FROM debt_settlements WHERE transaction_id IS NOT NULL)
+         )`
+    );
+  } catch (err) {
+    console.warn('Legacy loan categorization migration warning:', err);
+  }
   const currSetting = db.getFirstSync<{ value: string }>(`SELECT value FROM settings WHERE key = 'base_currency'`);
   ensureDefaultWallets(db, currSetting?.value || 'TZS');
 
