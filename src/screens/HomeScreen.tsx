@@ -13,6 +13,7 @@ import {
   Keyboard,
   Pressable,
   Modal,
+  RefreshControl,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useBudget } from '../context/BudgetContext';
@@ -139,6 +140,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     debts,
     payRecurringBill,
     skipRecurringBill,
+    refreshData,
     categories,
     wallets,
     addTransaction,
@@ -231,8 +233,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [variablePresetKeys, setVariablePresetKeys] = useState<Set<string>>(new Set());
   const [keypadPreset, setKeypadPreset] = useState<QuickPresetItem | null>(null);
 
-  // New Custom Quick Shortcut Modal State
+  // New / Edit Custom Quick Shortcut Modal State
   const [newShortcutModalVisible, setNewShortcutModalVisible] = useState(false);
+  const [editingShortcutKey, setEditingShortcutKey] = useState<string | null>(null);
   const [newShortcutType, setNewShortcutType] = useState<'expense' | 'income'>('expense');
   const [newShortcutCategoryId, setNewShortcutCategoryId] = useState<string>('');
   const [newShortcutSubcategoryId, setNewShortcutSubcategoryId] = useState<string>('');
@@ -240,6 +243,73 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [newShortcutVariable, setNewShortcutVariable] = useState<boolean>(false);
   const [newShortcutAmountStr, setNewShortcutAmountStr] = useState<string>('');
   const [newShortcutNote, setNewShortcutNote] = useState<string>('');
+
+  // Home UI Preferences: Privacy Mode, Collapsible Sections, Pull-to-Refresh
+  const [hideBalances, setHideBalances] = useState<boolean>(false);
+  const [goalsCollapsed, setGoalsCollapsed] = useState<boolean>(false);
+  const [topCatsCollapsed, setTopCatsCollapsed] = useState<boolean>(false);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      const db = getDB();
+      const rows = db.getAllSync<{ key: string; value: string }>(
+        `SELECT key, value FROM settings WHERE key IN ('home_hide_balances', 'home_goals_collapsed', 'home_topcats_collapsed')`
+      );
+      for (const r of rows) {
+        if (r.key === 'home_hide_balances') setHideBalances(r.value === '1');
+        if (r.key === 'home_goals_collapsed') setGoalsCollapsed(r.value === '1');
+        if (r.key === 'home_topcats_collapsed') setTopCatsCollapsed(r.value === '1');
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const persistHomePref = (key: string, val: boolean) => {
+    try {
+      const db = getDB();
+      db.runSync(`INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)`, [key, val ? '1' : '0']);
+    } catch {
+      // ignore
+    }
+  };
+
+  const toggleHideBalances = () => {
+    setHideBalances((prev) => {
+      const next = !prev;
+      persistHomePref('home_hide_balances', next);
+      return next;
+    });
+  };
+
+  const toggleGoalsCollapsed = () => {
+    setGoalsCollapsed((prev) => {
+      const next = !prev;
+      persistHomePref('home_goals_collapsed', next);
+      return next;
+    });
+  };
+
+  const toggleTopCatsCollapsed = () => {
+    setTopCatsCollapsed((prev) => {
+      const next = !prev;
+      persistHomePref('home_topcats_collapsed', next);
+      return next;
+    });
+  };
+
+  const handlePullToRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      await refreshData();
+      loadQuickPresetPrefs();
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  const maskMoney = (formatted: string) => (hideBalances ? '••••' : formatted);
 
   const loadQuickPresetPrefs = React.useCallback(() => {
     try {
@@ -922,6 +992,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           onPress: () => handleOpenPresetKeypad(preset),
         },
         {
+          text: 'Edit Shortcut Defaults',
+          onPress: () => handleOpenEditShortcutModal(preset),
+        },
+        {
           text: preset.isPinned ? 'Unpin Shortcut' : 'Pin to Front',
           onPress: () => togglePinQuickPreset(preset),
         },
@@ -981,6 +1055,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     const firstCat = categories.find(
       (c) => c.type === defaultType && c.id !== 'cat-loans-out' && c.id !== 'cat-loans-in'
     );
+    setEditingShortcutKey(null);
     setNewShortcutType(defaultType);
     setNewShortcutCategoryId(firstCat?.id || '');
     setNewShortcutSubcategoryId('');
@@ -988,6 +1063,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     setNewShortcutVariable(false);
     setNewShortcutAmountStr('');
     setNewShortcutNote('');
+    setNewShortcutModalVisible(true);
+  };
+
+  const handleOpenEditShortcutModal = (preset: QuickPresetItem) => {
+    setEditingShortcutKey(preset.key);
+    setNewShortcutType(preset.type);
+    setNewShortcutCategoryId(preset.category_id || '');
+    setNewShortcutSubcategoryId(preset.subcategory_id || '');
+    setNewShortcutWalletId(preset.wallet_id || wallets[0]?.id || '');
+    setNewShortcutVariable(Boolean(preset.variableAmount));
+    setNewShortcutAmountStr(preset.amount > 0 ? formatTypingNumber(preset.amount.toString()) : '');
+    setNewShortcutNote(preset.note || '');
     setNewShortcutModalVisible(true);
   };
 
@@ -1004,7 +1091,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     }
     const safeAmt = !isNaN(amt) && amt > 0 ? amt : 0;
     const nowIso = new Date().toISOString();
-    const key = `custom|${Date.now()}`;
+    const key = editingShortcutKey || `custom|${Date.now()}`;
     const preset: QuickPresetItem = {
       key,
       type: newShortcutType,
@@ -1026,6 +1113,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         [key, JSON.stringify(preset), newShortcutVariable ? 1 : 0, nowIso]
       );
       loadQuickPresetPrefs();
+      setEditingShortcutKey(null);
       setNewShortcutModalVisible(false);
     } catch (e) {
       console.warn('Save custom shortcut error:', e);
@@ -1366,6 +1454,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         style={{ flex: 1 }}
         contentContainerStyle={styles.dashScrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={handlePullToRefresh}
+            tintColor={theme.primary}
+            colors={[theme.primary]}
+          />
+        }
       >
         {/* OVERDUE & DUE TODAY RECURRING BILL REMINDER */}
         <OverdueBillReminderBanner
@@ -1476,43 +1572,70 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 maxFontSizeMultiplier={1.2}
               >
                 {wallets.length === 0 && overallBudgetLimit === 0
-                  ? formatCurrency(0, curr)
-                  : formatCurrency(dailyAllowanceStats.remainingToday, curr)}
+                  ? maskMoney(formatCurrency(0, curr))
+                  : maskMoney(formatCurrency(dailyAllowanceStats.remainingToday, curr))}
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[
-                styles.walletSumPill,
-                { backgroundColor: isDarkMode ? 'rgba(99, 102, 241, 0.16)' : theme.pillBg },
-              ]}
-              onPress={() => setCycleModeModalVisible(true)}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel="Switch Cycle Type"
-            >
-              <MaterialCommunityIcons
-                name={currentCycle ? 'calendar-clock-outline' : 'calendar-plus'}
-                size={14}
-                color={isDarkMode ? '#A5B4FC' : theme.primary}
-              />
-              <Text
-                style={[
-                  styles.walletSumText,
-                  { color: isDarkMode ? '#E0E7FF' : theme.onSurface, fontWeight: '700' },
-                ]}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <TouchableOpacity
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: hideBalances
+                    ? theme.primaryContainer
+                    : isDarkMode
+                      ? 'rgba(255, 255, 255, 0.08)'
+                      : theme.pillBg,
+                }}
+                onPress={toggleHideBalances}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={hideBalances ? 'Show balances' : 'Hide balances'}
               >
-                {!currentCycle
-                  ? '+ Set Cycle'
-                  : dailyAllowanceStats.isEnded
-                    ? 'Ended'
-                    : dailyAllowanceStats.daysRemaining === 0
-                      ? 'Ends today'
-                      : dailyAllowanceStats.daysRemaining === 1
-                        ? '1 day left'
-                        : `${dailyAllowanceStats.daysRemaining} days left`}
-              </Text>
-            </TouchableOpacity>
+                <MaterialCommunityIcons
+                  name={hideBalances ? 'eye-off-outline' : 'eye-outline'}
+                  size={16}
+                  color={hideBalances ? theme.primary : theme.onSurfaceVariant}
+                />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.walletSumPill,
+                  { backgroundColor: isDarkMode ? 'rgba(99, 102, 241, 0.16)' : theme.pillBg },
+                ]}
+                onPress={() => setCycleModeModalVisible(true)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel="Switch Cycle Type"
+              >
+                <MaterialCommunityIcons
+                  name={currentCycle ? 'calendar-clock-outline' : 'calendar-plus'}
+                  size={14}
+                  color={isDarkMode ? '#A5B4FC' : theme.primary}
+                />
+                <Text
+                  style={[
+                    styles.walletSumText,
+                    { color: isDarkMode ? '#E0E7FF' : theme.onSurface, fontWeight: '700' },
+                  ]}
+                >
+                  {!currentCycle
+                    ? '+ Set Cycle'
+                    : dailyAllowanceStats.isEnded
+                      ? 'Ended'
+                      : dailyAllowanceStats.daysRemaining === 0
+                        ? 'Ends today'
+                        : dailyAllowanceStats.daysRemaining === 1
+                          ? '1 day left'
+                          : `${dailyAllowanceStats.daysRemaining} days left`}
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* AVG DAILY SPEND & SAVINGS RATE / SAVED LEFTOVERS */}
@@ -1520,7 +1643,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
               <Text style={[styles.pulseLabel, { color: theme.onSurfaceVariant }]}>AVG / DAY</Text>
               <Text style={[styles.pulseVal, { color: theme.onSurface }]}>
-                {formatCurrency(dailyAllowanceStats.dailyAverage, curr)}
+                {maskMoney(formatCurrency(dailyAllowanceStats.dailyAverage, curr))}
               </Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
@@ -1545,7 +1668,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 ]}
               >
                 {dailyAllowanceStats.leftoverMode === 'lock_savings' && (dailyAllowanceStats.savedLeftoverPool || 0) > 0
-                  ? formatCurrency(dailyAllowanceStats.savedLeftoverPool || 0, curr)
+                  ? maskMoney(formatCurrency(dailyAllowanceStats.savedLeftoverPool || 0, curr))
                   : savingsRateStats.hasIncome
                     ? `${savingsRateStats.rate}%`
                     : '—'}
@@ -1621,7 +1744,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             </View>
             <View style={styles.heroAmountRow}>
               <Text style={[styles.switcherTabAmount, { color: isDarkMode ? '#34D399' : theme.success }]} numberOfLines={1}>
-                {incomeSwitcherProgress.hasGoal ? formatCurrency(incomeInCycle, curr) : '+ Set Goal'}
+                {incomeSwitcherProgress.hasGoal ? maskMoney(formatCurrency(incomeInCycle, curr)) : '+ Set Goal'}
               </Text>
               {incomeSwitcherProgress.hasGoal && (
                 <Text style={[styles.heroAmountCaption, { color: theme.onSurfaceVariant }]}>EARNED</Text>
@@ -1634,7 +1757,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
               ]}
               numberOfLines={1}
             >
-              {incomeSwitcherProgress.subText}
+              {hideBalances && incomeSwitcherProgress.hasGoal ? 'Hidden' : incomeSwitcherProgress.subText}
             </Text>
             {incomeSwitcherProgress.hasGoal && (
               <View style={styles.switcherBottomLineTrack}>
@@ -1721,7 +1844,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 ]}
                 numberOfLines={1}
               >
-                {expenseSwitcherProgress.hasTarget ? formatCurrency(spentInCycle, curr) : '+ Set Cap'}
+                {expenseSwitcherProgress.hasTarget ? maskMoney(formatCurrency(spentInCycle, curr)) : '+ Set Cap'}
               </Text>
               {expenseSwitcherProgress.hasTarget && (
                 <Text style={[styles.heroAmountCaption, { color: theme.onSurfaceVariant }]}>USED</Text>
@@ -1734,7 +1857,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
               ]}
               numberOfLines={1}
             >
-              {expenseSwitcherProgress.subText}
+              {hideBalances && expenseSwitcherProgress.hasTarget ? 'Hidden' : expenseSwitcherProgress.subText}
             </Text>
             {expenseSwitcherProgress.hasTarget && (
               <View style={styles.switcherBottomLineTrack}>
@@ -1768,7 +1891,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
               <Text style={[styles.glanceLabel, { color: theme.onSurfaceVariant }]}>NET WORTH</Text>
             </View>
             <Text style={[styles.glanceValue, { color: theme.onSurface }]} numberOfLines={1}>
-              {formatCurrency(totalConvertedBalance, curr)}
+              {maskMoney(formatCurrency(totalConvertedBalance, curr))}
             </Text>
             <Text style={[styles.glanceSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
               {wallets.length} {wallets.length === 1 ? 'wallet' : 'wallets'}
@@ -1786,17 +1909,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 <Text style={[styles.glanceLabel, { color: theme.onSurfaceVariant }]}>SPENDABLE</Text>
               </View>
               <Text style={[styles.glanceValue, { color: theme.success }]} numberOfLines={1}>
-                {formatCurrency(totalSpendableBalance, curr)}
+                {maskMoney(formatCurrency(totalSpendableBalance, curr))}
               </Text>
               <Text style={[styles.glanceSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
-                {formatCurrency(Math.max(0, totalConvertedBalance - totalSpendableBalance), curr)} in goals
+                {maskMoney(formatCurrency(Math.max(0, totalConvertedBalance - totalSpendableBalance), curr))} in goals
               </Text>
             </TouchableOpacity>
           )}
 
           <TouchableOpacity
             style={[styles.glanceCard, { backgroundColor: theme.cardBg, borderColor: theme.divider }, M3Elevation.level1]}
-            onPress={() => onNavigateTab?.('wallets')}
+            onPress={() => setLoanModalVisible(true)}
             activeOpacity={0.75}
           >
             <View style={styles.glanceTopRow}>
@@ -1815,12 +1938,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
               ]}
               numberOfLines={1}
             >
-              {loansSummary.openCount === 0
-                ? formatCurrency(0, curr)
-                : `${loansSummary.owedToYou >= loansSummary.youOwe ? '+' : '-'}${formatCurrency(
-                    Math.abs(loansSummary.owedToYou - loansSummary.youOwe),
-                    curr
-                  )}`}
+              {hideBalances
+                ? '••••'
+                : loansSummary.openCount === 0
+                  ? formatCurrency(0, curr)
+                  : `${loansSummary.owedToYou >= loansSummary.youOwe ? '+' : '-'}${formatCurrency(
+                      Math.abs(loansSummary.owedToYou - loansSummary.youOwe),
+                      curr
+                    )}`}
             </Text>
             <Text style={[styles.glanceSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
               {loansSummary.openCount === 0 ? 'All settled' : `${loansSummary.openCount} open`}
@@ -1829,7 +1954,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
 
           <TouchableOpacity
             style={[styles.glanceCard, { backgroundColor: theme.cardBg, borderColor: theme.divider }, M3Elevation.level1]}
-            onPress={() => onNavigateTab?.('wallets')}
+            onPress={() => {
+              if (nextBill) {
+                setSelectedCalendarDate(nextBill.next_due_date);
+                onNavigateTab?.('calendar');
+              } else {
+                onNavigateTab?.('wallets');
+              }
+            }}
             activeOpacity={0.75}
           >
             <View style={styles.glanceTopRow}>
@@ -1837,7 +1969,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
               <Text style={[styles.glanceLabel, { color: theme.onSurfaceVariant }]}>NEXT BILL</Text>
             </View>
             <Text style={[styles.glanceValue, { color: theme.onSurface }]} numberOfLines={1}>
-              {nextBill ? formatCurrency(nextBill.amount, nextBill.currency || curr) : 'None'}
+              {nextBill ? maskMoney(formatCurrency(nextBill.amount, nextBill.currency || curr)) : 'None'}
             </Text>
             <Text style={[styles.glanceSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
               {nextBill ? `${nextBill.name} • ${nextBill.next_due_date}` : 'No active bills'}
@@ -1845,266 +1977,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           </TouchableOpacity>
         </ScrollView>
 
-        {/* SAVINGS & GOALS (GOAL WALLETS + FUNDRAISING CATEGORIES) */}
-        {(goalWallets.length > 0 || fundraisingGoals.length > 0) && (
-          <View style={{ gap: 8 }}>
-            <View style={styles.recentHeaderRow}>
-              <Text style={[styles.recentSectionTitle, { color: theme.onSurface }]}>
-                Savings & Goals
-              </Text>
-              <TouchableOpacity onPress={() => onNavigateTab?.('wallets')} activeOpacity={0.7}>
-                <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.primary }}>
-                  Manage →
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {goalWallets.map((w) => {
-              const goal = w.goal_amount || 0;
-              const rem = Math.max(0, goal - w.current_balance);
-              const pct = goal > 0 ? Math.min(100, Math.max(0, Math.round((w.current_balance / goal) * 100))) : 0;
-              return (
-                <TouchableOpacity
-                  key={w.id}
-                  style={[styles.txItemRow, { backgroundColor: theme.cardBg, borderColor: theme.divider, flexDirection: 'column', alignItems: 'stretch', gap: 6 }]}
-                  onPress={() => onNavigateTab?.('wallets')}
-                  activeOpacity={0.75}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <View style={[styles.txCatDot, { backgroundColor: w.color, width: 30, height: 30, borderRadius: 15 }]}>
-                      <MaterialCommunityIcons name={(w.icon as any) || 'piggy-bank'} size={15} color="#FFFFFF" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.txItemTitle, { color: theme.onSurface }]} numberOfLines={1}>
-                        {w.name}{w.goal_deadline ? ` • Due ${w.goal_deadline}` : ''}
-                      </Text>
-                      <Text style={[styles.txItemSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
-                        {rem <= 0 ? '🎉 Goal reached!' : `${formatCurrency(rem, curr)} left of ${formatCurrency(goal, curr)}`}
-                      </Text>
-                    </View>
-                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: rem <= 0 ? theme.success : theme.primary }}>
-                      {formatCurrency(w.current_balance, curr)} ({pct}%)
-                    </Text>
-                  </View>
-                  <View style={{ height: 5, borderRadius: 3, backgroundColor: theme.pillBg, overflow: 'hidden' }}>
-                    <View style={{ width: `${pct}%`, height: '100%', backgroundColor: rem <= 0 ? theme.success : w.color }} />
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-
-            {fundraisingGoals.map(({ cat, target, raised }) => {
-              const rem = target > 0 ? Math.max(0, target - raised) : 0;
-              const pct = target > 0 ? Math.min(100, Math.max(0, Math.round((raised / target) * 100))) : 0;
-              return (
-                <TouchableOpacity
-                  key={cat.id}
-                  style={[styles.txItemRow, { backgroundColor: theme.cardBg, borderColor: theme.divider, flexDirection: 'column', alignItems: 'stretch', gap: 6 }]}
-                  onPress={() => onNavigateTab?.('wallets')}
-                  activeOpacity={0.75}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <View style={[styles.txCatDot, { backgroundColor: cat.color, width: 30, height: 30, borderRadius: 15 }]}>
-                      <MaterialCommunityIcons name={(cat.icon as any) || 'hand-heart'} size={15} color="#FFFFFF" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.txItemTitle, { color: theme.onSurface }]} numberOfLines={1}>
-                        {cat.name}
-                      </Text>
-                      <Text style={[styles.txItemSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
-                        {target > 0
-                          ? rem <= 0
-                            ? '🎉 Fundraising goal reached'
-                            : `${formatCurrency(rem, curr)} left of ${formatCurrency(target, curr)}`
-                          : 'Untracked fundraising'}
-                      </Text>
-                    </View>
-                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.success }}>
-                      {formatCurrency(raised, curr)}{target > 0 ? ` (${pct}%)` : ''}
-                    </Text>
-                  </View>
-                  {target > 0 && (
-                    <View style={{ height: 5, borderRadius: 3, backgroundColor: theme.pillBg, overflow: 'hidden' }}>
-                      <View style={{ width: `${pct}%`, height: '100%', backgroundColor: theme.success }} />
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        )}
-
-        {/* TOP CATEGORIES & BUDGET WATCHLIST */}
-        {topCategoryWatchlist.length > 0 && (
-          <View style={{ gap: 8 }}>
-            <View style={styles.recentHeaderRow}>
-              <Text style={[styles.recentSectionTitle, { color: theme.onSurface }]}>
-                Top Categories
-              </Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setAnalyticsFocus('expense');
-                  onNavigateTab?.('analytics');
-                }}
-                activeOpacity={0.7}
-              >
-                <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.primary }}>
-                  Analytics →
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={[styles.txItemRow, { backgroundColor: theme.cardBg, borderColor: theme.divider, flexDirection: 'column', alignItems: 'stretch', gap: 10 }]}>
-              {topCategoryWatchlist.map((item) => {
-                const hasLim = item.limit > 0;
-                const pct = hasLim ? Math.min(100, Math.max(0, Math.round(item.percent))) : 0;
-                const isOver = hasLim && item.spent > item.limit;
-                return (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={{ gap: 4 }}
-                    onPress={() => {
-                      setAnalyticsFocus('expense');
-                      onNavigateTab?.('analytics');
-                    }}
-                    activeOpacity={0.75}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <View style={[styles.txCatDot, { backgroundColor: item.color, width: 24, height: 24, borderRadius: 12 }]}>
-                        <MaterialCommunityIcons name={(item.icon as any) || 'tag'} size={13} color="#FFFFFF" />
-                      </View>
-                      <Text style={[styles.txItemTitle, { color: theme.onSurface, flex: 1 }]} numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <Text style={{ fontSize: 12, fontWeight: '800', color: isOver ? theme.error : theme.onSurface }}>
-                        {formatCurrency(item.spent, curr)}
-                        {hasLim ? ` / ${formatCurrency(item.limit, curr)}` : ''}
-                      </Text>
-                    </View>
-                    {hasLim && (
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        <View style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: theme.pillBg, overflow: 'hidden' }}>
-                          <View style={{ width: `${pct}%`, height: '100%', backgroundColor: isOver ? theme.error : item.color }} />
-                        </View>
-                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: isOver ? theme.error : theme.onSurfaceVariant }}>
-                          {isOver ? `Over ${formatCurrency(item.spent - item.limit, curr)}` : `${formatCurrency(item.remaining, curr)} left`}
-                        </Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
-        {/* TODAY'S TRANSACTIONS */}
-        <View style={styles.recentHeaderRow}>
-          <Text style={[styles.recentSectionTitle, { color: theme.onSurface }]}>
-            {recentTransactions.length > 0 ? "Today's Activity" : 'Recent Activity'}
-          </Text>
-          <TouchableOpacity onPress={() => onNavigateTab?.('calendar')} activeOpacity={0.7}>
-            <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.primary }}>
-              See History →
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {recentTransactions.length === 0 && fallbackRecentTransactions.length === 0 ? (
-          <View style={[styles.emptyRecentCard, { backgroundColor: theme.cardBg, borderColor: theme.divider }]}>
-            <MaterialCommunityIcons name="receipt-text-outline" size={32} color={theme.outlineVariant} />
-            <Text style={[styles.emptyHistoryText, { color: theme.onSurfaceVariant }]}>
-              No transactions recorded yet
-            </Text>
-          </View>
-        ) : (
-          <View style={{ gap: 8 }}>
-            {recentTransactions.length === 0 && (
-              <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: M3Shape.medium, backgroundColor: theme.pillBg }}>
-                <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.onSurfaceVariant }}>
-                  Nothing recorded today yet — showing your latest activity
-                </Text>
-              </View>
-            )}
-            {(recentTransactions.length > 0 ? recentTransactions : fallbackRecentTransactions).map((tx) => {
-              const cat = categories.find((c) => c.id === tx.category_id);
-              const sub = cat?.subcategories?.find((s) => s.id === tx.subcategory_id);
-              const wallet = wallets.find((w) => w.id === tx.wallet_id);
-              const isExp = tx.type === 'expense';
-              const isTransfer = tx.type === 'transfer';
-              const mainTitle = isTransfer ? 'Transfer' : sub?.name || cat?.name || 'Activity';
-              const subtitle = [
-                sub ? cat?.name : null,
-                wallet?.name,
-                tx.date,
-                tx.note || null,
-              ]
-                .filter(Boolean)
-                .join(' • ');
-
-              const effectiveAmt = isExp ? getEffectiveAmount(tx) : tx.amount;
-              const isSplit = isExp && effectiveAmt < tx.amount - 0.01;
-
-              return (
-                <TouchableOpacity
-                  key={tx.id}
-                  style={[styles.txItemRow, { backgroundColor: theme.cardBg, borderColor: theme.divider }]}
-                  onPress={() => handlePressHistoryItem(tx)}
-                  activeOpacity={0.7}
-                >
-                  <View
-                    style={[
-                      styles.txCatDot,
-                      { backgroundColor: isTransfer ? theme.tertiary : cat?.color || theme.primary },
-                    ]}
-                  >
-                    <MaterialCommunityIcons
-                      name={isTransfer ? 'swap-horizontal' : (cat?.icon as any) || 'cash'}
-                      size={16}
-                      color="#FFFFFF"
-                    />
-                  </View>
-
-                  <View style={styles.txTextCol}>
-                    <Text style={[styles.txItemTitle, { color: theme.onSurface }]} numberOfLines={1}>
-                      {mainTitle}
-                    </Text>
-                    <Text style={[styles.txItemSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
-                      {subtitle}
-                    </Text>
-                  </View>
-
-                  <View style={styles.txItemRight}>
-                    <View style={{ alignItems: 'flex-end' }}>
-                      <Text
-                        style={[
-                          styles.txItemAmount,
-                          {
-                            color: isExp
-                              ? theme.error
-                              : isTransfer
-                                ? theme.tertiary
-                                : theme.success,
-                          },
-                        ]}
-                      >
-                        {isExp ? '-' : isTransfer ? '' : '+'}
-                        {formatCurrency(isSplit ? effectiveAmt : tx.amount, tx.currency)}
-                      </Text>
-                      {isSplit && (
-                        <Text style={{ fontSize: 10.5, fontWeight: '600', color: theme.onSurfaceVariant }}>
-                          Total: {formatCurrency(tx.amount, tx.currency)}
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        )}
-
-        {/* QUICK REGISTER (1-TAP FREQUENT SHORTCUTS BELOW TODAY'S ACTIVITY) */}
+        {/* QUICK REGISTER (1-TAP FREQUENT SHORTCUTS) */}
         {(quickRegisterPresets.length > 0 || hiddenPresetKeys.size > 0 || wallets.length > 0) && (
           <View style={{ gap: 8, marginTop: 4 }}>
             <View style={styles.recentHeaderRow}>
@@ -2221,7 +2094,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                       >
                         {preset.variableAmount
                           ? 'Enter amount →'
-                          : `${isExp ? '-' : '+'}${formatCurrency(preset.amount, preset.currency)}`}
+                          : hideBalances
+                            ? '••••'
+                            : `${isExp ? '-' : '+'}${formatCurrency(preset.amount, preset.currency)}`}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -2260,6 +2135,306 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                   </Text>
                 </TouchableOpacity>
               </ScrollView>
+          </View>
+        )}
+
+        {/* TODAY'S TRANSACTIONS */}
+        <View style={styles.recentHeaderRow}>
+          <Text style={[styles.recentSectionTitle, { color: theme.onSurface }]}>
+            {recentTransactions.length > 0 ? "Today's Activity" : 'Recent Activity'}
+          </Text>
+          <TouchableOpacity onPress={() => onNavigateTab?.('calendar')} activeOpacity={0.7}>
+            <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.primary }}>
+              See History →
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {recentTransactions.length === 0 && fallbackRecentTransactions.length === 0 ? (
+          <View style={[styles.emptyRecentCard, { backgroundColor: theme.cardBg, borderColor: theme.divider }]}>
+            <MaterialCommunityIcons name="receipt-text-outline" size={32} color={theme.outlineVariant} />
+            <Text style={[styles.emptyHistoryText, { color: theme.onSurfaceVariant }]}>
+              No transactions recorded yet
+            </Text>
+          </View>
+        ) : (
+          <View style={{ gap: 8 }}>
+            {recentTransactions.length === 0 && (
+              <View style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: M3Shape.medium, backgroundColor: theme.pillBg }}>
+                <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.onSurfaceVariant }}>
+                  Nothing recorded today yet — showing your latest activity
+                </Text>
+              </View>
+            )}
+            {(recentTransactions.length > 0 ? recentTransactions : fallbackRecentTransactions).map((tx) => {
+              const cat = categories.find((c) => c.id === tx.category_id);
+              const sub = cat?.subcategories?.find((s) => s.id === tx.subcategory_id);
+              const wallet = wallets.find((w) => w.id === tx.wallet_id);
+              const isExp = tx.type === 'expense';
+              const isTransfer = tx.type === 'transfer';
+              const mainTitle = isTransfer ? 'Transfer' : sub?.name || cat?.name || 'Activity';
+              const subtitle = [
+                sub ? cat?.name : null,
+                wallet?.name,
+                tx.date,
+                tx.note || null,
+              ]
+                .filter(Boolean)
+                .join(' • ');
+
+              const effectiveAmt = isExp ? getEffectiveAmount(tx) : tx.amount;
+              const isSplit = isExp && effectiveAmt < tx.amount - 0.01;
+
+              return (
+                <TouchableOpacity
+                  key={tx.id}
+                  style={[styles.txItemRow, { backgroundColor: theme.cardBg, borderColor: theme.divider }]}
+                  onPress={() => handlePressHistoryItem(tx)}
+                  activeOpacity={0.7}
+                >
+                  <View
+                    style={[
+                      styles.txCatDot,
+                      { backgroundColor: isTransfer ? theme.tertiary : cat?.color || theme.primary },
+                    ]}
+                  >
+                    <MaterialCommunityIcons
+                      name={isTransfer ? 'swap-horizontal' : (cat?.icon as any) || 'cash'}
+                      size={16}
+                      color="#FFFFFF"
+                    />
+                  </View>
+
+                  <View style={styles.txTextCol}>
+                    <Text style={[styles.txItemTitle, { color: theme.onSurface }]} numberOfLines={1}>
+                      {mainTitle}
+                    </Text>
+                    <Text style={[styles.txItemSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
+                      {subtitle}
+                    </Text>
+                  </View>
+
+                  <View style={styles.txItemRight}>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text
+                        style={[
+                          styles.txItemAmount,
+                          {
+                            color: isExp
+                              ? theme.error
+                              : isTransfer
+                                ? theme.tertiary
+                                : theme.success,
+                          },
+                        ]}
+                      >
+                        {hideBalances
+                          ? '••••'
+                          : `${isExp ? '-' : isTransfer ? '' : '+'}${formatCurrency(isSplit ? effectiveAmt : tx.amount, tx.currency)}`}
+                      </Text>
+                      {isSplit && !hideBalances && (
+                        <Text style={{ fontSize: 10.5, fontWeight: '600', color: theme.onSurfaceVariant }}>
+                          Total: {formatCurrency(tx.amount, tx.currency)}
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
+        {/* TOP CATEGORIES & BUDGET WATCHLIST */}
+        {topCategoryWatchlist.length > 0 && (
+          <View style={{ gap: 8 }}>
+            <View style={styles.recentHeaderRow}>
+              <TouchableOpacity
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                onPress={toggleTopCatsCollapsed}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.recentSectionTitle, { color: theme.onSurface }]}>
+                  Top Categories
+                </Text>
+                <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 10, backgroundColor: theme.pillBg }}>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurfaceVariant }}>
+                    {topCategoryWatchlist.length}
+                  </Text>
+                </View>
+                <MaterialCommunityIcons
+                  name={topCatsCollapsed ? 'chevron-down' : 'chevron-up'}
+                  size={18}
+                  color={theme.onSurfaceVariant}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setAnalyticsFocus('expense');
+                  onNavigateTab?.('analytics');
+                }}
+                activeOpacity={0.7}
+              >
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.primary }}>
+                  Analytics →
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {!topCatsCollapsed && (
+              <View style={[styles.txItemRow, { backgroundColor: theme.cardBg, borderColor: theme.divider, flexDirection: 'column', alignItems: 'stretch', gap: 10 }]}>
+                {topCategoryWatchlist.map((item) => {
+                  const hasLim = item.limit > 0;
+                  const pct = hasLim ? Math.min(100, Math.max(0, Math.round(item.percent))) : 0;
+                  const isOver = hasLim && item.spent > item.limit;
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={{ gap: 4 }}
+                      onPress={() => {
+                        setAnalyticsFocus('expense');
+                        onNavigateTab?.('analytics');
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <View style={[styles.txCatDot, { backgroundColor: item.color, width: 24, height: 24, borderRadius: 12 }]}>
+                          <MaterialCommunityIcons name={(item.icon as any) || 'tag'} size={13} color="#FFFFFF" />
+                        </View>
+                        <Text style={[styles.txItemTitle, { color: theme.onSurface, flex: 1 }]} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: isOver ? theme.error : theme.onSurface }}>
+                          {maskMoney(formatCurrency(item.spent, curr))}
+                          {hasLim ? ` / ${maskMoney(formatCurrency(item.limit, curr))}` : ''}
+                        </Text>
+                      </View>
+                      {hasLim && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <View style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: theme.pillBg, overflow: 'hidden' }}>
+                            <View style={{ width: `${pct}%`, height: '100%', backgroundColor: isOver ? theme.error : item.color }} />
+                          </View>
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: isOver ? theme.error : theme.onSurfaceVariant }}>
+                            {hideBalances
+                              ? `${pct}%`
+                              : isOver
+                                ? `Over ${formatCurrency(item.spent - item.limit, curr)}`
+                                : `${formatCurrency(item.remaining, curr)} left`}
+                          </Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* SAVINGS & GOALS (GOAL WALLETS + FUNDRAISING CATEGORIES) */}
+        {(goalWallets.length > 0 || fundraisingGoals.length > 0) && (
+          <View style={{ gap: 8 }}>
+            <View style={styles.recentHeaderRow}>
+              <TouchableOpacity
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                onPress={toggleGoalsCollapsed}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.recentSectionTitle, { color: theme.onSurface }]}>
+                  Savings & Goals
+                </Text>
+                <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 10, backgroundColor: theme.pillBg }}>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurfaceVariant }}>
+                    {goalWallets.length + fundraisingGoals.length}
+                  </Text>
+                </View>
+                <MaterialCommunityIcons
+                  name={goalsCollapsed ? 'chevron-down' : 'chevron-up'}
+                  size={18}
+                  color={theme.onSurfaceVariant}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => onNavigateTab?.('wallets')} activeOpacity={0.7}>
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: theme.primary }}>
+                  Manage →
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {!goalsCollapsed && goalWallets.map((w) => {
+              const goal = w.goal_amount || 0;
+              const rem = Math.max(0, goal - w.current_balance);
+              const pct = goal > 0 ? Math.min(100, Math.max(0, Math.round((w.current_balance / goal) * 100))) : 0;
+              return (
+                <TouchableOpacity
+                  key={w.id}
+                  style={[styles.txItemRow, { backgroundColor: theme.cardBg, borderColor: theme.divider, flexDirection: 'column', alignItems: 'stretch', gap: 6 }]}
+                  onPress={() => onNavigateTab?.('wallets')}
+                  activeOpacity={0.75}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View style={[styles.txCatDot, { backgroundColor: w.color, width: 30, height: 30, borderRadius: 15 }]}>
+                      <MaterialCommunityIcons name={(w.icon as any) || 'piggy-bank'} size={15} color="#FFFFFF" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.txItemTitle, { color: theme.onSurface }]} numberOfLines={1}>
+                        {w.name}{w.goal_deadline ? ` • Due ${w.goal_deadline}` : ''}
+                      </Text>
+                      <Text style={[styles.txItemSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
+                        {rem <= 0 ? '🎉 Goal reached!' : hideBalances ? `${pct}% reached` : `${formatCurrency(rem, curr)} left of ${formatCurrency(goal, curr)}`}
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: rem <= 0 ? theme.success : theme.primary }}>
+                      {maskMoney(formatCurrency(w.current_balance, curr))} ({pct}%)
+                    </Text>
+                  </View>
+                  <View style={{ height: 5, borderRadius: 3, backgroundColor: theme.pillBg, overflow: 'hidden' }}>
+                    <View style={{ width: `${pct}%`, height: '100%', backgroundColor: rem <= 0 ? theme.success : w.color }} />
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+
+            {!goalsCollapsed && fundraisingGoals.map(({ cat, target, raised }) => {
+              const rem = target > 0 ? Math.max(0, target - raised) : 0;
+              const pct = target > 0 ? Math.min(100, Math.max(0, Math.round((raised / target) * 100))) : 0;
+              return (
+                <TouchableOpacity
+                  key={cat.id}
+                  style={[styles.txItemRow, { backgroundColor: theme.cardBg, borderColor: theme.divider, flexDirection: 'column', alignItems: 'stretch', gap: 6 }]}
+                  onPress={() => onNavigateTab?.('wallets')}
+                  activeOpacity={0.75}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View style={[styles.txCatDot, { backgroundColor: cat.color, width: 30, height: 30, borderRadius: 15 }]}>
+                      <MaterialCommunityIcons name={(cat.icon as any) || 'hand-heart'} size={15} color="#FFFFFF" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.txItemTitle, { color: theme.onSurface }]} numberOfLines={1}>
+                        {cat.name}
+                      </Text>
+                      <Text style={[styles.txItemSub, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
+                        {target > 0
+                          ? rem <= 0
+                            ? '🎉 Fundraising goal reached'
+                            : hideBalances
+                              ? `${pct}% raised`
+                              : `${formatCurrency(rem, curr)} left of ${formatCurrency(target, curr)}`
+                          : 'Untracked fundraising'}
+                      </Text>
+                    </View>
+                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.success }}>
+                      {maskMoney(formatCurrency(raised, curr))}{target > 0 ? ` (${pct}%)` : ''}
+                    </Text>
+                  </View>
+                  {target > 0 && (
+                    <View style={{ height: 5, borderRadius: 3, backgroundColor: theme.pillBg, overflow: 'hidden' }}>
+                      <View style={{ width: `${pct}%`, height: '100%', backgroundColor: theme.success }} />
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
           </View>
         )}
       </ScrollView>
@@ -2859,8 +3034,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         <View style={styles.quickTargetOverlay}>
           <View style={[styles.quickTargetBox, { backgroundColor: theme.surface, maxHeight: '85%' }, M3Elevation.level3]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-              <Text style={[styles.quickTargetTitle, { color: theme.onSurface }]}>New Quick Shortcut</Text>
-              <TouchableOpacity onPress={() => setNewShortcutModalVisible(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Text style={[styles.quickTargetTitle, { color: theme.onSurface }]}>
+                {editingShortcutKey ? 'Edit Quick Shortcut' : 'New Quick Shortcut'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setEditingShortcutKey(null);
+                  setNewShortcutModalVisible(false);
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
                 <MaterialCommunityIcons name="close" size={20} color={theme.onSurfaceVariant} />
               </TouchableOpacity>
             </View>
@@ -3071,7 +3254,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             <View style={[styles.quickTargetBtnRow, { marginTop: 10 }]}>
               <TouchableOpacity
                 style={[styles.quickTargetCancelBtn, { backgroundColor: theme.pillBg }]}
-                onPress={() => setNewShortcutModalVisible(false)}
+                onPress={() => {
+                  setEditingShortcutKey(null);
+                  setNewShortcutModalVisible(false);
+                }}
               >
                 <Text style={[styles.quickTargetBtnText, { color: theme.onSurface }]}>Cancel</Text>
               </TouchableOpacity>
@@ -3079,7 +3265,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 style={[styles.quickTargetSaveBtn, { backgroundColor: theme.primary }]}
                 onPress={handleSaveNewShortcut}
               >
-                <Text style={[styles.quickTargetBtnText, { color: theme.onPrimary }]}>Pin Shortcut</Text>
+                <Text style={[styles.quickTargetBtnText, { color: theme.onPrimary }]}>
+                  {editingShortcutKey ? 'Save Changes' : 'Pin Shortcut'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>

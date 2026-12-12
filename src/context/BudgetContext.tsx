@@ -204,6 +204,7 @@ interface BudgetContextType {
   deleteRecurringBill: (id: string) => Promise<void>;
   payRecurringBill: (bill: RecurringBill, targetDate?: string) => Promise<void>;
   skipRecurringBill: (bill: RecurringBill) => Promise<void>;
+  refreshData: () => Promise<void>;
 
   addDebt: (params: {
     type: DebtType;
@@ -2561,6 +2562,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         deleteRecurringBill,
         payRecurringBill,
         skipRecurringBill,
+        refreshData: loadData,
         addDebt,
         updateDebt,
         recordDebtPayment,
