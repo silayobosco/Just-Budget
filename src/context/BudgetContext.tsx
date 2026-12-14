@@ -130,6 +130,8 @@ interface BudgetContextType {
     repeat_end_occurrences?: number;
     repeat_end_date?: string;
     reminder_enabled?: boolean;
+    repeat_paid_by?: 'wallet' | 'borrowed_full' | 'borrowed_partial';
+    repeat_split_participants?: string;
   }) => Promise<void>;
   updateTransaction: (params: {
     id: string;
@@ -153,6 +155,8 @@ interface BudgetContextType {
     repeat_end_occurrences?: number;
     repeat_end_date?: string;
     reminder_enabled?: boolean;
+    repeat_paid_by?: 'wallet' | 'borrowed_full' | 'borrowed_partial';
+    repeat_split_participants?: string;
   }) => Promise<void>;
   deleteTransaction: (id: string) => Promise<void>;
 
@@ -223,7 +227,7 @@ interface BudgetContextType {
     paymentAmount: number,
     options?: { recordExcessAsCredit?: boolean; transactionId?: string }
   ) => Promise<void>;
-  offsetMutualDebts: (personName: string, maxAmount?: number, preferredDebtId?: string) => Promise<number>;
+  offsetMutualDebts: (personName: string, maxAmount?: number, preferredDebtIds?: string | string[]) => Promise<number>;
   deleteDebt: (id: string) => Promise<void>;
   debtSettlements: DebtSettlement[];
   undoTransactionDebtSettlements: (transactionId: string) => Promise<void>;
@@ -1025,6 +1029,8 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     repeat_end_occurrences?: number;
     repeat_end_date?: string;
     reminder_enabled?: boolean;
+    repeat_paid_by?: 'wallet' | 'borrowed_full' | 'borrowed_partial';
+    repeat_split_participants?: string;
   }) => {
     const db = getDB();
     const id = `tx-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -1057,8 +1063,9 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return `${y}-${m}-${day}`;
         };
 
-        const initialNextDue = isPaid ? advanceDate(params.date, params.repeat_frequency) : params.date;
-        const initialCount = isPaid ? 1 : 0;
+        const treatAsRecorded = isPaid || params.repeat_paid_by === 'borrowed_full';
+        const initialNextDue = treatAsRecorded ? advanceDate(params.date, params.repeat_frequency) : params.date;
+        const initialCount = treatAsRecorded ? 1 : 0;
         const endType = params.repeat_end_type || 'never';
         let isActive = 1;
         if (endType === 'after_occurrences' && params.repeat_end_occurrences && initialCount >= params.repeat_end_occurrences) {
@@ -1068,8 +1075,8 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
 
         db.runSync(
-          `INSERT INTO recurring_bills (id, name, amount, currency, frequency, type, due_day, next_due_date, category_id, subcategory_id, wallet_id, reminder_enabled, is_active, end_type, end_occurrences, end_date, occurrences_count, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO recurring_bills (id, name, amount, currency, frequency, type, due_day, next_due_date, category_id, subcategory_id, wallet_id, reminder_enabled, is_active, end_type, end_occurrences, end_date, occurrences_count, paid_by, split_participants, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             finalBillId,
             billName,
@@ -1088,6 +1095,8 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             params.repeat_end_occurrences || null,
             params.repeat_end_date || null,
             initialCount,
+            params.repeat_paid_by || 'wallet',
+            params.repeat_split_participants || null,
             new Date().toISOString(),
           ]
         );
@@ -1171,6 +1180,8 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     repeat_end_occurrences?: number;
     repeat_end_date?: string;
     reminder_enabled?: boolean;
+    repeat_paid_by?: 'wallet' | 'borrowed_full' | 'borrowed_partial';
+    repeat_split_participants?: string;
   }) => {
     const db = getDB();
     const tx = transactions.find((t) => t.id === params.id);
@@ -1209,7 +1220,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (updatedBillId) {
           // Update existing recurring bill
           db.runSync(
-            `UPDATE recurring_bills SET name = ?, amount = ?, currency = ?, frequency = ?, type = ?, due_day = ?, next_due_date = ?, category_id = ?, subcategory_id = ?, wallet_id = ?, reminder_enabled = ?, end_type = ?, end_occurrences = ?, end_date = ? WHERE id = ?`,
+            `UPDATE recurring_bills SET name = ?, amount = ?, currency = ?, frequency = ?, type = ?, due_day = ?, next_due_date = ?, category_id = ?, subcategory_id = ?, wallet_id = ?, reminder_enabled = ?, end_type = ?, end_occurrences = ?, end_date = ?, paid_by = ?, split_participants = ? WHERE id = ?`,
             [
               billName,
               params.amount,
@@ -1225,6 +1236,8 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               params.repeat_end_type || 'never',
               params.repeat_end_occurrences || null,
               params.repeat_end_date || null,
+              params.repeat_paid_by || 'wallet',
+              params.repeat_split_participants || null,
               updatedBillId,
             ]
           );
@@ -1233,8 +1246,8 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           updatedBillId = `bill-${Date.now()}`;
           const initialCount = isNewPaid ? 1 : 0;
           db.runSync(
-            `INSERT INTO recurring_bills (id, name, amount, currency, frequency, type, due_day, next_due_date, category_id, subcategory_id, wallet_id, reminder_enabled, is_active, end_type, end_occurrences, end_date, occurrences_count, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+            `INSERT INTO recurring_bills (id, name, amount, currency, frequency, type, due_day, next_due_date, category_id, subcategory_id, wallet_id, reminder_enabled, is_active, end_type, end_occurrences, end_date, occurrences_count, paid_by, split_participants, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
             [
               updatedBillId,
               billName,
@@ -1252,6 +1265,8 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               params.repeat_end_occurrences || null,
               params.repeat_end_date || null,
               initialCount,
+              params.repeat_paid_by || 'wallet',
+              params.repeat_split_participants || null,
               new Date().toISOString(),
             ]
           );
@@ -1795,19 +1810,117 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const payRecurringBill = async (bill: RecurringBill, targetDate?: string) => {
-    // 1. Record transaction (expense or income)
+    // 1. Record transaction (expense or income), honoring saved paid_by and split_participants
     const txDate = targetDate || new Date().toISOString().slice(0, 10);
-    await addTransaction({
-      wallet_id: bill.wallet_id,
-      category_id: bill.category_id || undefined,
-      subcategory_id: bill.subcategory_id || undefined,
-      type: bill.type === 'income' ? 'income' : 'expense',
-      amount: bill.amount,
-      currency: bill.currency,
-      date: txDate,
-      note: `${bill.type === 'income' ? 'Income Received' : 'Bill Paid'}: ${bill.name}`,
-      recurring_bill_id: bill.id,
-    });
+    let participants: { name: string; share: number }[] = [];
+    if (bill.split_participants) {
+      try {
+        const parsed = JSON.parse(bill.split_participants);
+        if (Array.isArray(parsed)) {
+          participants = parsed.filter((p) => p && typeof p.name === 'string' && p.share > 0);
+        }
+      } catch {
+        participants = [];
+      }
+    }
+
+    const paidBy = bill.paid_by || 'wallet';
+    const isExp = bill.type !== 'income';
+
+    if (isExp && paidBy === 'borrowed_full' && participants.length > 0) {
+      await addTransaction({
+        wallet_id: bill.wallet_id,
+        category_id: bill.category_id || undefined,
+        subcategory_id: bill.subcategory_id || undefined,
+        type: 'expense',
+        amount: bill.amount,
+        currency: bill.currency,
+        date: txDate,
+        is_paid: false,
+        note: `${bill.name} (Paid by ${participants.map((p) => p.name).join(', ')})`,
+        recurring_bill_id: bill.id,
+      });
+      const originTxId = lastCreatedTransactionIdRef.current || undefined;
+      for (const p of participants) {
+        await addDebt({
+          type: 'borrowed',
+          person_name: p.name,
+          amount: p.share,
+          currency: bill.currency,
+          date: txDate,
+          note: bill.name,
+          origin_transaction_id: originTxId,
+        });
+      }
+    } else if (isExp && paidBy === 'borrowed_partial' && participants.length > 0) {
+      const owedTotal = Math.round(participants.reduce((s, p) => s + p.share, 0) * 100) / 100;
+      const myPaidPart = Math.max(0, Math.round((bill.amount - owedTotal) * 100) / 100);
+      if (myPaidPart > 0) {
+        await addTransaction({
+          wallet_id: bill.wallet_id,
+          category_id: bill.category_id || undefined,
+          subcategory_id: bill.subcategory_id || undefined,
+          type: 'expense',
+          amount: myPaidPart,
+          currency: bill.currency,
+          date: txDate,
+          is_paid: true,
+          note: `${bill.name} (My part)`,
+          recurring_bill_id: bill.id,
+        });
+      }
+      await addTransaction({
+        wallet_id: bill.wallet_id,
+        category_id: bill.category_id || undefined,
+        subcategory_id: bill.subcategory_id || undefined,
+        type: 'expense',
+        amount: owedTotal,
+        currency: bill.currency,
+        date: txDate,
+        is_paid: false,
+        note: `${bill.name} (Paid by ${participants.map((p) => p.name).join(', ')})`,
+        recurring_bill_id: bill.id,
+      });
+      const originTxId = lastCreatedTransactionIdRef.current || undefined;
+      for (const p of participants) {
+        await addDebt({
+          type: 'borrowed',
+          person_name: p.name,
+          amount: p.share,
+          currency: bill.currency,
+          date: txDate,
+          note: bill.name,
+          origin_transaction_id: originTxId,
+        });
+      }
+    } else {
+      await addTransaction({
+        wallet_id: bill.wallet_id,
+        category_id: bill.category_id || undefined,
+        subcategory_id: bill.subcategory_id || undefined,
+        type: bill.type === 'income' ? 'income' : 'expense',
+        amount: bill.amount,
+        currency: bill.currency,
+        date: txDate,
+        note: `${bill.type === 'income' ? 'Income Received' : 'Bill Paid'}: ${bill.name}`,
+        recurring_bill_id: bill.id,
+      });
+      if (isExp && participants.length > 0) {
+        const originTxId = lastCreatedTransactionIdRef.current || undefined;
+        for (const p of participants) {
+          await addDebt({
+            type: 'lent',
+            person_name: p.name,
+            amount: p.share,
+            currency: bill.currency,
+            date: txDate,
+            wallet_id: bill.wallet_id,
+            note: `${bill.name} (Split)`,
+            origin_transaction_id: originTxId,
+          });
+        }
+      }
+    }
 
     // 2. Advance next due date and evaluate end condition
     await advanceRecurringBillCycle(bill);
@@ -1892,7 +2005,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     options?: { recordExcessAsCredit?: boolean; transactionId?: string }
   ) => {
     const db = getDB();
-    const target = debts.find((d) => d.id === id);
+    const target = db.getFirstSync<DebtItem>(`SELECT * FROM debts WHERE id = ?`, [id]);
     if (!target || paymentAmount <= 0) return;
 
     const nowIso = new Date().toISOString();
@@ -1912,15 +2025,12 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const spilloverRows: { debt: DebtItem; applied: number }[] = [];
       if (excess > 0.009) {
         const normalizedPerson = target.person_name.trim().toLowerCase();
-        const otherOpen = debts
-          .filter(
-            (d) =>
-              d.id !== id &&
-              d.status === 'open' &&
-              d.type === target.type &&
-              d.person_name.trim().toLowerCase() === normalizedPerson
+        const otherOpen = db
+          .getAllSync<DebtItem>(
+            `SELECT * FROM debts WHERE id != ? AND status = 'open' AND type = ? ORDER BY date ASC`,
+            [id, target.type]
           )
-          .sort((a, b) => a.date.localeCompare(b.date));
+          .filter((d) => d.person_name.trim().toLowerCase() === normalizedPerson);
 
         for (const other of otherOpen) {
           if (excess <= 0.009) break;
@@ -2007,26 +2117,43 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const offsetMutualDebts = async (
     personName: string,
     maxAmount?: number,
-    preferredDebtId?: string
+    preferredDebtIds?: string | string[]
   ): Promise<number> => {
     const key = personName.trim().toLowerCase();
     if (!key) return 0;
 
+    const preferredList = Array.isArray(preferredDebtIds)
+      ? preferredDebtIds.filter(Boolean)
+      : preferredDebtIds
+        ? [preferredDebtIds]
+        : [];
+    const preferredOrder = new Map(preferredList.map((id, idx) => [id, idx]));
+
     const db = getDB();
     const allOpen = db.getAllSync<DebtItem>(`SELECT * FROM debts WHERE status = 'open' ORDER BY date ASC`);
     const sortPreferredFirst = (a: DebtItem, b: DebtItem) => {
-      if (preferredDebtId) {
-        if (a.id === preferredDebtId) return -1;
-        if (b.id === preferredDebtId) return 1;
-      }
+      const idxA = preferredOrder.has(a.id) ? preferredOrder.get(a.id)! : Number.MAX_SAFE_INTEGER;
+      const idxB = preferredOrder.has(b.id) ? preferredOrder.get(b.id)! : Number.MAX_SAFE_INTEGER;
+      if (idxA !== idxB) return idxA - idxB;
       return a.date.localeCompare(b.date);
     };
-    const openLent = allOpen
+    let openLent = allOpen
       .filter((d) => d.type === 'lent' && d.person_name.trim().toLowerCase() === key)
       .sort(sortPreferredFirst);
-    const openBorrowed = allOpen
+    let openBorrowed = allOpen
       .filter((d) => d.type === 'borrowed' && d.person_name.trim().toLowerCase() === key)
       .sort(sortPreferredFirst);
+
+    // If user explicitly picked specific opposite-side loans, restrict that side to the picked loans
+    if (preferredList.length > 0) {
+      const pickedLent = openLent.filter((d) => preferredOrder.has(d.id));
+      const pickedBorrowed = openBorrowed.filter((d) => preferredOrder.has(d.id));
+      if (pickedLent.length > 0 && pickedBorrowed.length === 0) {
+        openLent = pickedLent;
+      } else if (pickedBorrowed.length > 0 && pickedLent.length === 0) {
+        openBorrowed = pickedBorrowed;
+      }
+    }
 
     const lentTotal = openLent.reduce((s, d) => s + Math.max(0, d.amount - (d.paid_amount || 0)), 0);
     const borrowedTotal = openBorrowed.reduce((s, d) => s + Math.max(0, d.amount - (d.paid_amount || 0)), 0);

@@ -52,8 +52,8 @@ export const PeopleSplitEditor: React.FC<PeopleSplitEditorProps> = ({
     focusAmountInput,
     autoOffsetOnSave,
     setAutoOffsetOnSave,
-    offsetTargetDebtId,
-    setOffsetTargetDebtId,
+    offsetTargetDebtIds,
+    toggleOffsetTargetDebtId,
   } = form;
 
   const { debts } = useBudget();
@@ -370,16 +370,14 @@ export const PeopleSplitEditor: React.FC<PeopleSplitEditorProps> = ({
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
                       {matchingDebts.map((d) => {
                         const rem = Math.max(0, d.amount - (d.paid_amount || 0));
-                        const isPicked = autoOffsetOnSave && offsetTargetDebtId === d.id;
+                        const isPicked = autoOffsetOnSave && offsetTargetDebtIds.includes(d.id);
                         return (
                           <TouchableOpacity
                             key={d.id}
                             activeOpacity={0.75}
                             onPress={() => {
-                              if (isPicked) {
-                                setOffsetTargetDebtId(null);
-                              } else {
-                                setOffsetTargetDebtId(d.id);
+                              toggleOffsetTargetDebtId(d.id);
+                              if (!isPicked) {
                                 setAutoOffsetOnSave(true);
                               }
                             }}
@@ -392,9 +390,14 @@ export const PeopleSplitEditor: React.FC<PeopleSplitEditorProps> = ({
                               borderColor: isPicked ? theme.primary : theme.divider,
                             }}
                           >
-                            <Text style={{ fontSize: 11, fontWeight: '700', color: isPicked ? theme.onPrimary : theme.onSurface }}>
-                              {formatCurrency(rem, d.currency || currency)}
-                            </Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                              {isPicked && (
+                                <MaterialCommunityIcons name="check-circle" size={13} color={theme.onPrimary} />
+                              )}
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: isPicked ? theme.onPrimary : theme.onSurface }}>
+                                {formatCurrency(rem, d.currency || currency)}
+                              </Text>
+                            </View>
                             <Text style={{ fontSize: 10, color: isPicked ? theme.onPrimary : theme.onSurfaceVariant, opacity: isPicked ? 0.9 : 1 }}>
                               {d.date}{d.note ? ` • ${d.note}` : ''}
                             </Text>
@@ -402,6 +405,61 @@ export const PeopleSplitEditor: React.FC<PeopleSplitEditorProps> = ({
                         );
                       })}
                     </ScrollView>
+                    {autoOffsetOnSave && (() => {
+                      const picked = matchingDebts.filter((d) => offsetTargetDebtIds.includes(d.id));
+                      const targetList = picked.length > 0 ? picked : matchingDebts;
+                      const targetSum = Math.round(
+                        targetList.reduce((s, d) => s + Math.max(0, d.amount - (d.paid_amount || 0)), 0) * 100
+                      ) / 100;
+                      const minToReachAll =
+                        picked.length > 1
+                          ? Math.round(
+                              picked
+                                .slice(0, -1)
+                                .reduce((s, d) => s + Math.max(0, d.amount - (d.paid_amount || 0)), 0) * 100
+                            ) / 100
+                          : 0;
+                      const isLowMulti = picked.length > 1 && resolvedShare <= minToReachAll + 0.001;
+                      const isExact = Math.abs(resolvedShare - targetSum) < 0.01;
+                      const msg =
+                        resolvedShare <= 0
+                          ? `Enter amount to offset (${targetList.length} ${targetList.length === 1 ? 'loan' : 'loans'} • ${formatCurrency(targetSum, currency)})`
+                          : isLowMulti
+                            ? `Amount (${formatCurrency(resolvedShare, currency)}) won't reach all ${picked.length} selected loans (need > ${formatCurrency(minToReachAll, currency)})`
+                            : isExact
+                              ? `Exact full offset (${targetList.length} ${targetList.length === 1 ? 'loan' : 'loans'} • ${formatCurrency(targetSum, currency)})`
+                              : resolvedShare < targetSum
+                                ? `Offsets ${formatCurrency(resolvedShare, currency)} of ${formatCurrency(targetSum, currency)} (${formatCurrency(Math.round((targetSum - resolvedShare) * 100) / 100, currency)} stays open)`
+                                : `Offsets ${formatCurrency(targetSum, currency)}; ${formatCurrency(Math.round((resolvedShare - targetSum) * 100) / 100, currency)} remains as new loan`;
+                      return (
+                        <View
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 6,
+                            borderRadius: 8,
+                            backgroundColor: isLowMulti
+                              ? theme.errorContainer
+                              : isExact
+                                ? theme.successContainer
+                                : theme.surface,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: '700',
+                              color: isLowMulti
+                                ? theme.onErrorContainer
+                                : isExact
+                                  ? theme.onSuccessContainer
+                                  : theme.onSurfaceVariant,
+                            }}
+                          >
+                            {msg}
+                          </Text>
+                        </View>
+                      );
+                    })()}
                   </View>
                 )}
               </View>
@@ -525,16 +583,14 @@ export const PeopleSplitEditor: React.FC<PeopleSplitEditorProps> = ({
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
               {matchingDebts.map((d) => {
                 const rem = Math.max(0, d.amount - (d.paid_amount || 0));
-                const isPicked = autoOffsetOnSave && offsetTargetDebtId === d.id;
+                const isPicked = autoOffsetOnSave && offsetTargetDebtIds.includes(d.id);
                 return (
                   <TouchableOpacity
                     key={d.id}
                     activeOpacity={0.75}
                     onPress={() => {
-                      if (isPicked) {
-                        setOffsetTargetDebtId(null);
-                      } else {
-                        setOffsetTargetDebtId(d.id);
+                      toggleOffsetTargetDebtId(d.id);
+                      if (!isPicked) {
                         setAutoOffsetOnSave(true);
                       }
                     }}
@@ -547,9 +603,14 @@ export const PeopleSplitEditor: React.FC<PeopleSplitEditorProps> = ({
                       borderColor: isPicked ? theme.primary : theme.divider,
                     }}
                   >
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: isPicked ? theme.onPrimary : theme.onSurface }}>
-                      {formatCurrency(rem, d.currency || currency)}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                      {isPicked && (
+                        <MaterialCommunityIcons name="check-circle" size={13} color={theme.onPrimary} />
+                      )}
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: isPicked ? theme.onPrimary : theme.onSurface }}>
+                        {formatCurrency(rem, d.currency || currency)}
+                      </Text>
+                    </View>
                     <Text style={{ fontSize: 10, color: isPicked ? theme.onPrimary : theme.onSurfaceVariant, opacity: isPicked ? 0.9 : 1 }}>
                       {d.date}{d.note ? ` • ${d.note}` : ''}
                     </Text>
@@ -557,6 +618,61 @@ export const PeopleSplitEditor: React.FC<PeopleSplitEditorProps> = ({
                 );
               })}
             </ScrollView>
+            {autoOffsetOnSave && (() => {
+              const picked = matchingDebts.filter((d) => offsetTargetDebtIds.includes(d.id));
+              const targetList = picked.length > 0 ? picked : matchingDebts;
+              const targetSum = Math.round(
+                targetList.reduce((s, d) => s + Math.max(0, d.amount - (d.paid_amount || 0)), 0) * 100
+              ) / 100;
+              const minToReachAll =
+                picked.length > 1
+                  ? Math.round(
+                      picked
+                        .slice(0, -1)
+                        .reduce((s, d) => s + Math.max(0, d.amount - (d.paid_amount || 0)), 0) * 100
+                    ) / 100
+                  : 0;
+              const isLowMulti = picked.length > 1 && totalAmt <= minToReachAll + 0.001;
+              const isExact = Math.abs(totalAmt - targetSum) < 0.01;
+              const msg =
+                totalAmt <= 0
+                  ? `Enter amount to offset (${targetList.length} ${targetList.length === 1 ? 'loan' : 'loans'} • ${formatCurrency(targetSum, currency)})`
+                  : isLowMulti
+                    ? `Amount (${formatCurrency(totalAmt, currency)}) won't reach all ${picked.length} selected loans (need > ${formatCurrency(minToReachAll, currency)})`
+                    : isExact
+                      ? `Exact full offset (${targetList.length} ${targetList.length === 1 ? 'loan' : 'loans'} • ${formatCurrency(targetSum, currency)})`
+                      : totalAmt < targetSum
+                        ? `Offsets ${formatCurrency(totalAmt, currency)} of ${formatCurrency(targetSum, currency)} (${formatCurrency(Math.round((targetSum - totalAmt) * 100) / 100, currency)} stays open)`
+                        : `Offsets ${formatCurrency(targetSum, currency)}; ${formatCurrency(Math.round((totalAmt - targetSum) * 100) / 100, currency)} remains as new loan`;
+              return (
+                <View
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 6,
+                    borderRadius: 8,
+                    backgroundColor: isLowMulti
+                      ? theme.errorContainer
+                      : isExact
+                        ? theme.successContainer
+                        : theme.surface,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '700',
+                      color: isLowMulti
+                        ? theme.onErrorContainer
+                        : isExact
+                          ? theme.onSuccessContainer
+                          : theme.onSurfaceVariant,
+                    }}
+                  >
+                    {msg}
+                  </Text>
+                </View>
+              );
+            })()}
           </View>
         );
       })()}

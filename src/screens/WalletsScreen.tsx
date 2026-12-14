@@ -109,6 +109,8 @@ export const WalletsScreen: React.FC = () => {
     repeat_end_occurrences?: number;
     repeat_end_date?: string;
     reminder_enabled?: boolean;
+    repeat_paid_by?: 'wallet' | 'borrowed_full' | 'borrowed_partial';
+    repeat_split_participants?: string;
   }) => {
     if (!editingTransaction) return;
 
@@ -134,6 +136,8 @@ export const WalletsScreen: React.FC = () => {
       repeat_end_occurrences: txData.repeat_end_occurrences,
       repeat_end_date: txData.repeat_end_date,
       reminder_enabled: txData.reminder_enabled,
+      repeat_paid_by: txData.repeat_paid_by,
+      repeat_split_participants: txData.repeat_split_participants,
     });
 
     setViewingTransaction((prev) =>

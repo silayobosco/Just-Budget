@@ -696,6 +696,27 @@ export const RecurringBillsModal: React.FC<RecurringBillsModalProps> = ({ visibl
 
                         <View style={styles.billInfo}>
                           <Text style={[styles.billName, { color: theme.onSurface }]}>{bill.name}</Text>
+                          {(() => {
+                            if (!bill.split_participants) return null;
+                            try {
+                              const parts = JSON.parse(bill.split_participants) as { name: string; share: number }[];
+                              if (!Array.isArray(parts) || parts.length === 0) return null;
+                              const names = parts.map((p) => p.name).join(', ');
+                              const prefix =
+                                bill.paid_by === 'borrowed_full'
+                                  ? 'Paid by'
+                                  : bill.paid_by === 'borrowed_partial'
+                                    ? 'Shared with'
+                                    : 'Split with';
+                              return (
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.primary, marginTop: 1 }} numberOfLines={1}>
+                                  {prefix}: {names}
+                                </Text>
+                              );
+                            } catch {
+                              return null;
+                            }
+                          })()}
                           <Text style={[styles.billMeta, { color: theme.onSurfaceVariant }]}>
                             {wallet?.name || 'Wallet'} • {cat ? `${cat.name}${sub ? ` › ${sub.name}` : ''} • ` : ''}{bill.type === 'income' ? 'Income' : 'Expense'} • {bill.frequency === 'weekly' ? `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][bill.due_day % 7]}s` : `Day ${bill.due_day}`} ({bill.frequency})
                             {bill.end_type === 'after_occurrences'

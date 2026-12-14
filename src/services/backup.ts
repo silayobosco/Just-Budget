@@ -293,8 +293,8 @@ export const restoreFromBackupContentAsync = async (
       if (parsed.recurring_bills) {
         for (const b of parsed.recurring_bills) {
           db.runSync(
-            `INSERT OR REPLACE INTO recurring_bills (id, name, amount, currency, frequency, type, due_day, next_due_date, category_id, subcategory_id, wallet_id, reminder_enabled, is_active, end_type, end_occurrences, end_date, occurrences_count, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT OR REPLACE INTO recurring_bills (id, name, amount, currency, frequency, type, due_day, next_due_date, category_id, subcategory_id, wallet_id, reminder_enabled, is_active, end_type, end_occurrences, end_date, occurrences_count, paid_by, split_participants, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               b.id,
               b.name,
@@ -313,6 +313,8 @@ export const restoreFromBackupContentAsync = async (
               b.end_occurrences ?? null,
               b.end_date || null,
               b.occurrences_count ?? 0,
+              b.paid_by || 'wallet',
+              b.split_participants || null,
               b.created_at || new Date().toISOString(),
             ]
           );

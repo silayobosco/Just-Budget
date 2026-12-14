@@ -207,6 +207,12 @@ export const initDatabase = async () => {
     db.runSync(`ALTER TABLE recurring_bills ADD COLUMN subcategory_id TEXT`);
   } catch {}
   try {
+    db.runSync(`ALTER TABLE recurring_bills ADD COLUMN paid_by TEXT DEFAULT 'wallet'`);
+  } catch {}
+  try {
+    db.runSync(`ALTER TABLE recurring_bills ADD COLUMN split_participants TEXT`);
+  } catch {}
+  try {
     db.runSync(`ALTER TABLE categories ADD COLUMN exclude_from_analytics INTEGER DEFAULT 0`);
   } catch {}
   try {

@@ -50,6 +50,8 @@ export interface SaveTransactionPayload {
   repeat_end_occurrences?: number;
   repeat_end_date?: string;
   reminder_enabled?: boolean;
+  repeat_paid_by?: 'wallet' | 'borrowed_full' | 'borrowed_partial';
+  repeat_split_participants?: string;
 }
 
 export interface UseTransactionFormParams {
@@ -229,7 +231,14 @@ export function useTransactionForm({
   const [clockVisible, setClockVisible] = useState<boolean>(false);
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState<boolean>(false);
   const [autoOffsetOnSave, setAutoOffsetOnSave] = useState<boolean>(false);
-  const [offsetTargetDebtId, setOffsetTargetDebtId] = useState<string | null>(null);
+  const [offsetTargetDebtIds, setOffsetTargetDebtIds] = useState<string[]>([]);
+  const offsetTargetDebtId = offsetTargetDebtIds[0] || null;
+  const setOffsetTargetDebtId = (id: string | null) => setOffsetTargetDebtIds(id ? [id] : []);
+  const toggleOffsetTargetDebtId = (id: string) => {
+    setOffsetTargetDebtIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const animateLayout = () => {
     try {
@@ -254,7 +263,7 @@ export function useTransactionForm({
   useEffect(() => {
     if (!visible) return;
     setAutoOffsetOnSave(false);
-    setOffsetTargetDebtId(null);
+    setOffsetTargetDebtIds([]);
     setCurrentType(defaultTxType);
     setAmountStr(initialAmount > 0 ? formatTypingNumber(initialAmount.toString()) : '');
     setTaxAmountStr(
@@ -1001,7 +1010,7 @@ export function useTransactionForm({
                 note: note.trim() ? `${note.trim()} (Split)` : 'Split bill',
               });
               if (autoOffsetOnSave) {
-                await offsetMutualDebts(participant.name, undefined, offsetTargetDebtId || undefined);
+                await offsetMutualDebts(participant.name, undefined, offsetTargetDebtIds.length > 0 ? offsetTargetDebtIds : undefined);
               }
             }
           }
@@ -1058,7 +1067,7 @@ export function useTransactionForm({
                 note: note.trim() || undefined,
               });
               if (autoOffsetOnSave) {
-                await offsetMutualDebts(participant.name, undefined, offsetTargetDebtId || undefined);
+                await offsetMutualDebts(participant.name, undefined, offsetTargetDebtIds.length > 0 ? offsetTargetDebtIds : undefined);
               }
             }
           }
@@ -1079,7 +1088,7 @@ export function useTransactionForm({
               note: note.trim() || undefined,
             });
             if (autoOffsetOnSave) {
-              await offsetMutualDebts(participant.name, undefined, offsetTargetDebtId || undefined);
+              await offsetMutualDebts(participant.name, undefined, offsetTargetDebtIds.length > 0 ? offsetTargetDebtIds : undefined);
             }
           }
         }
@@ -1191,6 +1200,20 @@ export function useTransactionForm({
               ? `${note.trim()} (Paid by ${namesLabel})`
               : `Paid by ${namesLabel}`,
             media_uri: mediaUri || undefined,
+            repeat_frequency: repeatEnabled ? repeatFrequency : undefined,
+            repeat_due_day: repeatEnabled ? repeatDueDay : undefined,
+            repeat_end_type: repeatEnabled ? repeatEndType : undefined,
+            repeat_end_occurrences:
+              repeatEnabled && repeatEndType === 'after_occurrences'
+                ? parseInt(repeatEndOccurrences, 10) || 12
+                : undefined,
+            repeat_end_date: repeatEnabled && repeatEndType === 'on_date' ? repeatEndDate : undefined,
+            reminder_enabled: repeatEnabled ? reminderEnabled : undefined,
+            repeat_paid_by: repeatEnabled ? 'borrowed_full' : undefined,
+            repeat_split_participants:
+              repeatEnabled && resolvedParticipants.length > 0
+                ? JSON.stringify(resolvedParticipants.filter((p) => p.share > 0))
+                : undefined,
           });
           loanTxId =
             isEditing && initialTransactionId
@@ -1240,6 +1263,11 @@ export function useTransactionForm({
             : undefined,
         repeat_end_date: repeatEnabled && repeatEndType === 'on_date' ? repeatEndDate : undefined,
         reminder_enabled: repeatEnabled ? reminderEnabled : undefined,
+        repeat_paid_by: repeatEnabled && formKind === 'expense' ? expenseSource : undefined,
+        repeat_split_participants:
+          repeatEnabled && formKind === 'expense' && splitEnabled && splitSummary.resolved.length > 0
+            ? JSON.stringify(splitSummary.resolved.filter((p) => p.share > 0))
+            : undefined,
       });
 
       if (formKind === 'expense' && splitEnabled && splitSummary.resolved.length > 0) {
@@ -1261,7 +1289,7 @@ export function useTransactionForm({
               note: splitNote,
             });
             if (autoOffsetOnSave) {
-              await offsetMutualDebts(participant.name, undefined, offsetTargetDebtId || undefined);
+              await offsetMutualDebts(participant.name, undefined, offsetTargetDebtIds.length > 0 ? offsetTargetDebtIds : undefined);
             }
           }
         }
@@ -1469,6 +1497,9 @@ export function useTransactionForm({
     setAutoOffsetOnSave,
     offsetTargetDebtId,
     setOffsetTargetDebtId,
+    offsetTargetDebtIds,
+    setOffsetTargetDebtIds,
+    toggleOffsetTargetDebtId,
     // Derived helpers
     activeCategories,
     selectedCategory,

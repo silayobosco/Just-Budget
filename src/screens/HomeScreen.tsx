@@ -779,6 +779,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
     repeat_end_occurrences?: number;
     repeat_end_date?: string;
     reminder_enabled?: boolean;
+    repeat_paid_by?: 'wallet' | 'borrowed_full' | 'borrowed_partial';
+    repeat_split_participants?: string;
   }) => {
     await addTransaction({
       wallet_id: txData.wallet_id,
@@ -800,6 +802,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       repeat_end_occurrences: txData.repeat_end_occurrences,
       repeat_end_date: txData.repeat_end_date,
       reminder_enabled: txData.reminder_enabled,
+      repeat_paid_by: txData.repeat_paid_by,
+      repeat_split_participants: txData.repeat_split_participants,
     });
 
     setAmountStr('0');

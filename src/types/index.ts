@@ -111,6 +111,8 @@ export interface RecurringBill {
   end_occurrences?: number;
   end_date?: string; // YYYY-MM-DD
   occurrences_count?: number;
+  paid_by?: 'wallet' | 'borrowed_full' | 'borrowed_partial';
+  split_participants?: string | null;
   created_at?: string;
 }
 
