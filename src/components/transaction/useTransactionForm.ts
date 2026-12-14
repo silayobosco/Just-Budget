@@ -194,7 +194,9 @@ export function useTransactionForm({
   const [splitPeople, setSplitPeople] = useState<{ name: string; customAmount?: string }[]>([]);
   const [splitPersonInput, setSplitPersonInput] = useState('');
   const [settleIouEnabled, setSettleIouEnabled] = useState(false);
-  const [selectedDebtId, setSelectedDebtId] = useState('');
+  const [selectedDebtIds, setSelectedDebtIds] = useState<string[]>([]);
+  const selectedDebtId = selectedDebtIds[0] || '';
+  const setSelectedDebtId = (id: string) => setSelectedDebtIds(id ? [id] : []);
 
   const todayStr = useMemo(() => formatLocalDate(new Date()), []);
   const yesterdayStr = useMemo(() => addLocalDays(todayStr, -1), [todayStr]);
@@ -309,7 +311,7 @@ export function useTransactionForm({
     setSplitPeople([]);
     setSplitPersonInput('');
     setSettleIouEnabled(false);
-    setSelectedDebtId('');
+    setSelectedDebtIds([]);
     setIsIouMode(Boolean(initialIouMode || initialDebt));
     setIouAction(initialDebt ? initialDebt.type : initialIouAction || 'lent');
     setIouPersonName('');
@@ -345,7 +347,7 @@ export function useTransactionForm({
     // Pre-fill when opening Loan in Settle mode for a specific open debt
     if (initialIouMode && initialIouAction === 'settle' && initialDebtId) {
       const targetDebt = debts.find((d) => d.id === initialDebtId);
-      setSelectedDebtId(initialDebtId);
+      setSelectedDebtIds([initialDebtId]);
       setIouIncludeMyShare(false);
       setSplitIncludeMe(false);
       if (targetDebt) {
@@ -576,6 +578,135 @@ export function useTransactionForm({
     [debts]
   );
 
+  const selectedDebts = useMemo(
+    () =>
+      selectedDebtIds
+        .map((id) => debts.find((d) => d.id === id))
+        .filter((d): d is DebtItem => Boolean(d && d.status === 'open')),
+    [selectedDebtIds, debts]
+  );
+
+  const selectedDebtsRemainingTotal = useMemo(
+    () =>
+      Math.round(
+        selectedDebts.reduce((sum, d) => sum + Math.max(0, d.amount - (d.paid_amount || 0)), 0) * 100
+      ) / 100,
+    [selectedDebts]
+  );
+
+  const selectedDebtsMinToReachAll = useMemo(() => {
+    if (selectedDebts.length <= 1) return 0;
+    const withoutLast = selectedDebts.slice(0, -1);
+    return (
+      Math.round(
+        withoutLast.reduce((sum, d) => sum + Math.max(0, d.amount - (d.paid_amount || 0)), 0) * 100
+      ) / 100
+    );
+  }, [selectedDebts]);
+
+  const toggleSelectedDebtId = (debtId: string) => {
+    const clicked = debts.find((d) => d.id === debtId);
+    if (!clicked) return;
+
+    const prevTotal = selectedDebtsRemainingTotal;
+    const curParsed = parseCleanNumber(amountStr);
+    const shouldAutoSyncAmount =
+      isNaN(curParsed) || curParsed <= 0 || Math.abs(curParsed - prevTotal) < 0.01;
+
+    let nextIds: string[];
+    if (selectedDebtIds.includes(debtId)) {
+      nextIds = selectedDebtIds.filter((id) => id !== debtId);
+    } else {
+      const firstSelected = selectedDebts[0];
+      if (firstSelected && firstSelected.type !== clicked.type) {
+        nextIds = [debtId];
+      } else {
+        nextIds = [...selectedDebtIds, debtId];
+      }
+    }
+
+    setSelectedDebtIds(nextIds);
+
+    const nextTotal =
+      Math.round(
+        nextIds.reduce((sum, id) => {
+          const d = debts.find((item) => item.id === id);
+          return sum + (d ? Math.max(0, d.amount - (d.paid_amount || 0)) : 0);
+        }, 0) * 100
+      ) / 100;
+
+    if (shouldAutoSyncAmount) {
+      setAmountStr(nextTotal > 0 ? formatTypingNumber(nextTotal.toString()) : '');
+    }
+  };
+
+  const settlementValidation = useMemo(() => {
+    if (selectedDebts.length === 0) return null;
+    const parsedAmt = parseCleanNumber(amountStr);
+    const safeAmt = !isNaN(parsedAmt) && parsedAmt > 0 ? parsedAmt : 0;
+    const isOutgoing =
+      formKind === 'expense' || (formKind === 'loan' && selectedDebts[0]?.type === 'borrowed');
+    const activeWallet = wallets.find((w) => w.id === selectedWalletId);
+    const walletShortfall =
+      isOutgoing &&
+      activeWallet &&
+      (formKind !== 'loan' || iouUseWallet) &&
+      safeAmt > activeWallet.current_balance + 0.009
+        ? Math.round((safeAmt - activeWallet.current_balance) * 100) / 100
+        : 0;
+
+    if (safeAmt <= 0) {
+      return {
+        status: 'empty' as const,
+        walletShortfall: 0,
+        walletName: activeWallet?.name,
+        message: `Enter an amount to settle (${selectedDebts.length} selected • ${formatCurrency(selectedDebtsRemainingTotal, currency)} total)`,
+      };
+    }
+    if (selectedDebts.length > 1 && safeAmt <= selectedDebtsMinToReachAll + 0.001) {
+      return {
+        status: 'insufficient_multi' as const,
+        walletShortfall,
+        walletName: activeWallet?.name,
+        message: `Too low to reach all ${selectedDebts.length} loans (need > ${formatCurrency(selectedDebtsMinToReachAll, currency)}, or ${formatCurrency(selectedDebtsRemainingTotal, currency)} for full)`,
+      };
+    }
+    if (Math.abs(safeAmt - selectedDebtsRemainingTotal) < 0.01) {
+      return {
+        status: 'exact' as const,
+        walletShortfall,
+        walletName: activeWallet?.name,
+        message: `Exact full settlement (${selectedDebts.length} ${selectedDebts.length === 1 ? 'loan' : 'loans'} • ${formatCurrency(selectedDebtsRemainingTotal, currency)})`,
+      };
+    }
+    if (safeAmt < selectedDebtsRemainingTotal) {
+      const remAfter = Math.round((selectedDebtsRemainingTotal - safeAmt) * 100) / 100;
+      return {
+        status: 'partial' as const,
+        walletShortfall,
+        walletName: activeWallet?.name,
+        message: `Partial settlement: ${formatCurrency(safeAmt, currency)} of ${formatCurrency(selectedDebtsRemainingTotal, currency)} (${formatCurrency(remAfter, currency)} remains open)`,
+      };
+    }
+    const excess = Math.round((safeAmt - selectedDebtsRemainingTotal) * 100) / 100;
+    return {
+      status: 'excess' as const,
+      walletShortfall,
+      walletName: activeWallet?.name,
+      message: `Exceeds selected loans by ${formatCurrency(excess, currency)} — you'll choose Credit or Tip on save`,
+    };
+  }, [
+    selectedDebts,
+    amountStr,
+    formKind,
+    wallets,
+    selectedWalletId,
+    iouUseWallet,
+    selectedDebtsRemainingTotal,
+    selectedDebtsMinToReachAll,
+    currency,
+  ]);
+
   const existingTxSettlements = useMemo(() => {
     if (!isEditing || !initialTransactionId) return [];
     return debtSettlements.filter((s) => s.transaction_id === initialTransactionId);
@@ -662,6 +793,9 @@ export function useTransactionForm({
       splitTotalOwedByOthers: splitSummary.totalOwedByOthers,
       settleIouEnabled,
       selectedDebtId,
+      selectedDebtIds,
+      selectedDebtsRemainingTotal,
+      selectedDebtsMinToReachAll,
       selectedWalletId,
       selectedToWalletId,
       selectedCategoryId,
@@ -739,17 +873,18 @@ export function useTransactionForm({
           return;
         }
 
-        if (iouAction === 'settle' && selectedDebtId) {
-          const targetDebt = debts.find((d) => d.id === selectedDebtId);
+        if (iouAction === 'settle' && selectedDebts.length > 0) {
+          const primaryDebt = selectedDebts[0];
+          const uniquePeople = Array.from(new Set(selectedDebts.map((d) => d.person_name.trim())));
           let createdTxId: string | undefined;
-          if (walletIdForIou && targetDebt) {
+          if (walletIdForIou && primaryDebt) {
             const settleTxType: TransactionType =
-              targetDebt.type === 'lent' ? 'income' : 'expense';
+              primaryDebt.type === 'lent' ? 'income' : 'expense';
             await onSave({
               amount: parsed,
               wallet_id: walletIdForIou,
               type: settleTxType,
-              category_id: targetDebt.type === 'lent' ? 'cat-loans-in' : 'cat-loans-out',
+              category_id: primaryDebt.type === 'lent' ? 'cat-loans-in' : 'cat-loans-out',
               currency,
               date: dateStr,
               time: timeStr,
@@ -757,15 +892,25 @@ export function useTransactionForm({
               tax_amount: 0,
               note:
                 note.trim() ||
-                `Loan settlement (${targetDebt.person_name})`,
+                `Loan settlement (${uniquePeople.join(', ')})`,
               media_uri: mediaUri || undefined,
             });
             createdTxId = getLastCreatedTransactionId() || undefined;
           }
-          await recordDebtPayment(selectedDebtId, parsed, {
-            recordExcessAsCredit,
-            transactionId: createdTxId,
-          });
+          let remPayment = parsed;
+          for (let i = 0; i < selectedDebts.length; i++) {
+            const d = selectedDebts[i];
+            const isLast = i === selectedDebts.length - 1;
+            const dRem = Math.max(0, d.amount - (d.paid_amount || 0));
+            const applyAmt = isLast ? remPayment : Math.min(remPayment, dRem);
+            if (applyAmt > 0.009) {
+              await recordDebtPayment(d.id, applyAmt, {
+                recordExcessAsCredit: isLast ? recordExcessAsCredit : false,
+                transactionId: createdTxId,
+              });
+              remPayment = Math.max(0, Math.round((remPayment - applyAmt) * 100) / 100);
+            }
+          }
           onClose();
           return;
         }
@@ -1122,72 +1267,80 @@ export function useTransactionForm({
         }
       }
 
-      if ((formKind === 'income' || formKind === 'expense') && settleIouEnabled && selectedDebtId) {
+      if ((formKind === 'income' || formKind === 'expense') && settleIouEnabled && selectedDebts.length > 0) {
         const txId =
           isEditing && initialTransactionId
             ? initialTransactionId
             : getLastCreatedTransactionId() || undefined;
-        await recordDebtPayment(selectedDebtId, parsed, {
-          recordExcessAsCredit,
-          transactionId: txId,
-        });
+        let remPayment = parsed;
+        for (let i = 0; i < selectedDebts.length; i++) {
+          const d = selectedDebts[i];
+          const isLast = i === selectedDebts.length - 1;
+          const dRem = Math.max(0, d.amount - (d.paid_amount || 0));
+          const applyAmt = isLast ? remPayment : Math.min(remPayment, dRem);
+          if (applyAmt > 0.009) {
+            await recordDebtPayment(d.id, applyAmt, {
+              recordExcessAsCredit: isLast ? recordExcessAsCredit : false,
+              transactionId: txId,
+            });
+            remPayment = Math.max(0, Math.round((remPayment - applyAmt) * 100) / 100);
+          }
+        }
       }
       onClose();
     };
 
-    const activeSettleDebtId =
+    const activeSettleDebts =
       formKind === 'loan' && iouAction === 'settle'
-        ? selectedDebtId
+        ? selectedDebts
         : (formKind === 'income' || formKind === 'expense') && settleIouEnabled
-          ? selectedDebtId
-          : '';
+          ? selectedDebts
+          : [];
 
-    if (activeSettleDebtId) {
-      const targetDebt = debts.find((d) => d.id === activeSettleDebtId);
-      if (targetDebt) {
-        const remaining = Math.max(0, targetDebt.amount - (targetDebt.paid_amount || 0));
-        const normalizedPerson = targetDebt.person_name.trim().toLowerCase();
-        const otherOpenTotal = debts
-          .filter(
-            (d) =>
-              d.id !== targetDebt.id &&
-              d.status === 'open' &&
-              d.type === targetDebt.type &&
-              d.person_name.trim().toLowerCase() === normalizedPerson
-          )
-          .reduce((sum, d) => sum + Math.max(0, d.amount - (d.paid_amount || 0)), 0);
+    if (activeSettleDebts.length > 0) {
+      const lastDebt = activeSettleDebts[activeSettleDebts.length - 1];
+      const selectedIdSet = new Set(activeSettleDebts.map((d) => d.id));
+      const normalizedPerson = lastDebt.person_name.trim().toLowerCase();
+      const otherOpenTotal = debts
+        .filter(
+          (d) =>
+            !selectedIdSet.has(d.id) &&
+            d.status === 'open' &&
+            d.type === lastDebt.type &&
+            d.person_name.trim().toLowerCase() === normalizedPerson
+        )
+        .reduce((sum, d) => sum + Math.max(0, d.amount - (d.paid_amount || 0)), 0);
 
-        const unabsorbedExcess = Math.round((parsed - remaining - otherOpenTotal) * 100) / 100;
-        if (unabsorbedExcess > 0.009) {
-          const excessLabel = formatCurrency(unabsorbedExcess, targetDebt.currency || currency);
-          const absorbedLabel =
-            otherOpenTotal > 0.009
-              ? `After settling this loan and ${formatCurrency(otherOpenTotal, targetDebt.currency || currency)} of ${targetDebt.person_name}'s other open loans, ${excessLabel} remains.`
-              : `This payment exceeds ${targetDebt.person_name}'s loan by ${excessLabel}.`;
-          Alert.alert(
-            'Payment Exceeds Loan',
-            `${absorbedLabel} How should we record the extra ${excessLabel}?`,
-            [
-              { text: 'Cancel', style: 'cancel' },
-              {
-                text: 'Tip / Extra (No Loan)',
-                onPress: () => {
-                  performSave(false);
-                },
+      const unabsorbedExcess = Math.round((parsed - selectedDebtsRemainingTotal - otherOpenTotal) * 100) / 100;
+      if (unabsorbedExcess > 0.009) {
+        const excessLabel = formatCurrency(unabsorbedExcess, lastDebt.currency || currency);
+        const absorbedLabel =
+          otherOpenTotal > 0.009
+            ? `After settling the selected loan(s) and ${formatCurrency(otherOpenTotal, lastDebt.currency || currency)} of ${lastDebt.person_name}'s other open loans, ${excessLabel} remains.`
+            : `This payment exceeds the selected loan(s) by ${excessLabel}.`;
+        Alert.alert(
+          'Payment Exceeds Loan',
+          `${absorbedLabel} How should we record the extra ${excessLabel}?`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Tip / Extra (No Loan)',
+              onPress: () => {
+                performSave(false);
               },
-              {
-                text:
-                  targetDebt.type === 'lent'
-                    ? `Credit (I Owe ${targetDebt.person_name})`
-                    : `Credit (${targetDebt.person_name} Owes Me)`,
-                onPress: () => {
-                  performSave(true);
-                },
+            },
+            {
+              text:
+                lastDebt.type === 'lent'
+                  ? `Credit (I Owe ${lastDebt.person_name})`
+                  : `Credit (${lastDebt.person_name} Owes Me)`,
+              onPress: () => {
+                performSave(true);
               },
-            ]
-          );
-          return;
-        }
+            },
+          ]
+        );
+        return;
       }
     }
 
@@ -1281,6 +1434,12 @@ export function useTransactionForm({
     setSettleIouEnabled,
     selectedDebtId,
     setSelectedDebtId,
+    selectedDebtIds,
+    setSelectedDebtIds,
+    toggleSelectedDebtId,
+    selectedDebts,
+    selectedDebtsRemainingTotal,
+    settlementValidation,
     todayStr,
     yesterdayStr,
     displayDate,

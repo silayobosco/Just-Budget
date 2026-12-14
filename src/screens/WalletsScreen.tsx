@@ -38,6 +38,9 @@ export const WalletsScreen: React.FC = () => {
     recurringBills,
     categories,
     budgets,
+    allCycles,
+    currentCycle,
+    addTransaction,
     deleteTransaction,
     updateTransaction,
     addSubcategory,
@@ -59,6 +62,13 @@ export const WalletsScreen: React.FC = () => {
   const [viewingTransaction, setViewingTransaction] = useState<Transaction | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [editModalVisible, setEditModalVisible] = useState(false);
+
+  // Wallet History Cycle, Type Filter, Search & Reconcile States
+  const [walletCycleId, setWalletCycleId] = useState<string>('current'); // 'current' | 'all' | cycle.id
+  const [walletTypeFilter, setWalletTypeFilter] = useState<'all' | 'expense' | 'income' | 'transfer'>('all');
+  const [walletSearch, setWalletSearch] = useState<string>('');
+  const [reconcileModalVisible, setReconcileModalVisible] = useState<boolean>(false);
+  const [reconcileInputStr, setReconcileInputStr] = useState<string>('');
 
   const handleStartEdit = (tx: Transaction) => {
     setEditingTransaction(tx);
@@ -154,8 +164,31 @@ export const WalletsScreen: React.FC = () => {
 
   const currentSelectedWallet = wallets.find((w) => w.id === selectedWallet?.id) || selectedWallet;
 
-  // Transactions belonging to the currently viewed wallet (both source and destination)
-  const walletTransactions = useMemo(() => {
+  const sortedCyclesDesc = useMemo(
+    () => [...allCycles].sort((a, b) => b.start_date.localeCompare(a.start_date)),
+    [allCycles]
+  );
+
+  const activeWalletCycle = useMemo(() => {
+    if (walletCycleId === 'all') return null;
+    if (walletCycleId === 'current') return currentCycle || sortedCyclesDesc[0] || null;
+    return allCycles.find((c) => c.id === walletCycleId) || currentCycle || null;
+  }, [walletCycleId, currentCycle, allCycles, sortedCyclesDesc]);
+
+  const getWalletTxDelta = (t: Transaction, walletId: string): number => {
+    if (t.is_paid === false) return 0;
+    const amt = t.amount || t.base_amount || 0;
+    if (t.type === 'income' && t.wallet_id === walletId) return amt;
+    if (t.type === 'expense' && t.wallet_id === walletId) return -amt;
+    if (t.type === 'transfer') {
+      if (t.wallet_id === walletId) return -amt;
+      if (t.to_wallet_id === walletId) return Math.max(0, amt - (t.tax_amount || 0));
+    }
+    return 0;
+  };
+
+  // All paid transactions belonging to the currently viewed wallet (unfiltered by cycle/type/search)
+  const allWalletPaidTransactions = useMemo(() => {
     if (!currentSelectedWallet) return [];
     return transactions
       .filter(
@@ -171,31 +204,103 @@ export const WalletsScreen: React.FC = () => {
       });
   }, [transactions, currentSelectedWallet]);
 
-  // Wallet stats: total inflow, total outflow, net activity
+  // Period-scoped transactions (for Opening / Inflow / Outflow / Closing balance stats)
+  const periodWalletTransactions = useMemo(() => {
+    if (!activeWalletCycle) return allWalletPaidTransactions;
+    return allWalletPaidTransactions.filter(
+      (t) => t.date >= activeWalletCycle.start_date && t.date <= activeWalletCycle.end_date
+    );
+  }, [allWalletPaidTransactions, activeWalletCycle]);
+
+  // Filtered transactions for display (cycle + type chip + search)
+  const walletTransactions = useMemo(() => {
+    const q = walletSearch.trim().toLowerCase();
+    return periodWalletTransactions.filter((t) => {
+      if (walletTypeFilter !== 'all' && t.type !== walletTypeFilter) return false;
+      if (q) {
+        const cat = categories.find((c) => c.id === t.category_id);
+        const sub = cat?.subcategories?.find((s) => s.id === t.subcategory_id);
+        const fromW = wallets.find((w) => w.id === t.wallet_id);
+        const toW = t.to_wallet_id ? wallets.find((w) => w.id === t.to_wallet_id) : undefined;
+        const hay = [cat?.name, sub?.name, t.note, fromW?.name, toW?.name, t.date, String(t.amount)]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [periodWalletTransactions, walletTypeFilter, walletSearch, categories, wallets]);
+
+  // Wallet stats: opening, inflow, outflow, net, closing
   const walletStats = useMemo(() => {
-    if (!currentSelectedWallet) return { inflow: 0, outflow: 0, net: 0 };
+    if (!currentSelectedWallet) {
+      return { opening: 0, inflow: 0, outflow: 0, net: 0, closing: 0 };
+    }
     let inflow = 0;
     let outflow = 0;
-    for (const t of walletTransactions) {
-      const amt = t.amount || t.base_amount || 0;
-      if (t.type === 'income') {
-        inflow += amt;
-      } else if (t.type === 'expense') {
-        outflow += amt;
-      } else if (t.type === 'transfer') {
-        if (t.to_wallet_id === currentSelectedWallet.id) {
-          inflow += Math.max(0, amt - (t.tax_amount || 0));
-        } else if (t.wallet_id === currentSelectedWallet.id) {
-          outflow += amt;
-        }
-      }
+    for (const t of periodWalletTransactions) {
+      const delta = getWalletTxDelta(t, currentSelectedWallet.id);
+      if (delta > 0) inflow += delta;
+      else if (delta < 0) outflow += -delta;
     }
-    return {
-      inflow,
-      outflow,
-      net: inflow - outflow,
-    };
-  }, [walletTransactions, currentSelectedWallet]);
+    const net = Math.round((inflow - outflow) * 100) / 100;
+    let closing = currentSelectedWallet.current_balance;
+    if (activeWalletCycle) {
+      const deltaAfterEnd = allWalletPaidTransactions
+        .filter((t) => t.date > activeWalletCycle.end_date)
+        .reduce((sum, t) => sum + getWalletTxDelta(t, currentSelectedWallet.id), 0);
+      closing = Math.round((currentSelectedWallet.current_balance - deltaAfterEnd) * 100) / 100;
+    }
+    const opening = Math.round((closing - net) * 100) / 100;
+    return { opening, inflow, outflow, net, closing };
+  }, [periodWalletTransactions, allWalletPaidTransactions, activeWalletCycle, currentSelectedWallet]);
+
+  const handleOpenReconcile = () => {
+    if (!currentSelectedWallet) return;
+    setReconcileInputStr(formatTypingNumber(currentSelectedWallet.current_balance.toString()));
+    setReconcileModalVisible(true);
+  };
+
+  const handleReconcileAdjustDirect = async () => {
+    if (!currentSelectedWallet) return;
+    const actualVal = parseCleanNumber(reconcileInputStr);
+    if (isNaN(actualVal)) {
+      Alert.alert('Invalid Amount', 'Please enter a valid actual balance.');
+      return;
+    }
+    await updateWallet({
+      ...currentSelectedWallet,
+      current_balance: actualVal,
+    });
+    setReconcileModalVisible(false);
+  };
+
+  const handleReconcileRecordTx = async () => {
+    if (!currentSelectedWallet) return;
+    const actualVal = parseCleanNumber(reconcileInputStr);
+    if (isNaN(actualVal)) {
+      Alert.alert('Invalid Amount', 'Please enter a valid actual balance.');
+      return;
+    }
+    const diff = Math.round((actualVal - currentSelectedWallet.current_balance) * 100) / 100;
+    if (Math.abs(diff) < 0.01) {
+      setReconcileModalVisible(false);
+      return;
+    }
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    await addTransaction({
+      wallet_id: currentSelectedWallet.id,
+      type: diff < 0 ? 'expense' : 'income',
+      amount: Math.abs(diff),
+      currency: currentSelectedWallet.currency || settings.base_currency,
+      date: todayStr,
+      is_paid: true,
+      note: 'Balance reconciliation adjustment',
+    });
+    setReconcileModalVisible(false);
+  };
 
   // Grouped wallet transactions by date
   const groupedWalletTransactions = useMemo(() => {
@@ -1256,6 +1361,121 @@ export const WalletsScreen: React.FC = () => {
                   );
                 })() : null}
 
+                {/* CYCLE SELECTOR STRIP */}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 6, paddingVertical: 8 }}
+                >
+                  <TouchableOpacity
+                    onPress={() => setWalletCycleId('current')}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: M3Shape.full,
+                      backgroundColor: walletCycleId === 'current' ? theme.primaryContainer : theme.pillBg,
+                      borderWidth: 1,
+                      borderColor: walletCycleId === 'current' ? theme.primary : theme.divider,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: '700',
+                        color: walletCycleId === 'current' ? theme.onPrimaryContainer : theme.onSurfaceVariant,
+                      }}
+                    >
+                      {currentCycle ? currentCycle.name : 'Current Cycle'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {sortedCyclesDesc
+                    .filter((c) => c.id !== currentCycle?.id)
+                    .map((c) => {
+                      const active = walletCycleId === c.id;
+                      return (
+                        <TouchableOpacity
+                          key={c.id}
+                          onPress={() => setWalletCycleId(c.id)}
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 5,
+                            borderRadius: M3Shape.full,
+                            backgroundColor: active ? theme.primaryContainer : theme.pillBg,
+                            borderWidth: 1,
+                            borderColor: active ? theme.primary : theme.divider,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: '700',
+                              color: active ? theme.onPrimaryContainer : theme.onSurfaceVariant,
+                            }}
+                          >
+                            {c.name}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+
+                  <TouchableOpacity
+                    onPress={() => setWalletCycleId('all')}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: M3Shape.full,
+                      backgroundColor: walletCycleId === 'all' ? theme.primaryContainer : theme.pillBg,
+                      borderWidth: 1,
+                      borderColor: walletCycleId === 'all' ? theme.primary : theme.divider,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: '700',
+                        color: walletCycleId === 'all' ? theme.onPrimaryContainer : theme.onSurfaceVariant,
+                      }}
+                    >
+                      All Time
+                    </Text>
+                  </TouchableOpacity>
+                </ScrollView>
+
+                {/* OPENING -> CLOSING RECONCILIATION STRIP (FOR SELECTED CYCLE) */}
+                {activeWalletCycle && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: 10,
+                      paddingVertical: 7,
+                      borderRadius: M3Shape.small,
+                      backgroundColor: theme.pillBg,
+                      marginBottom: 8,
+                    }}
+                  >
+                    <View>
+                      <Text style={{ fontSize: 10, fontWeight: '700', color: theme.onSurfaceVariant }}>
+                        OPENING (CARRY-OVER)
+                      </Text>
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.onSurface }}>
+                        {formatCurrency(walletStats.opening, settings.base_currency)}
+                      </Text>
+                    </View>
+                    <MaterialCommunityIcons name="arrow-right" size={16} color={theme.onSurfaceVariant} />
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={{ fontSize: 10, fontWeight: '700', color: theme.onSurfaceVariant }}>
+                        CLOSING BALANCE
+                      </Text>
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: theme.primary }}>
+                        {formatCurrency(walletStats.closing, settings.base_currency)}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+
                 {/* STATS TILES (INFLOW, OUTFLOW, NET) */}
                 <View style={[styles.detailStatsGrid, { borderTopColor: theme.divider }]}>
                   <View style={styles.detailStatTile}>
@@ -1303,17 +1523,29 @@ export const WalletsScreen: React.FC = () => {
                   </View>
                 </View>
 
-                {/* TRANSFER ACTION PILL */}
-                <TouchableOpacity
-                  style={[styles.detailTransferBtn, { backgroundColor: theme.pillBg }]}
-                  onPress={() => handleOpenTransfer(currentSelectedWallet.id)}
-                  activeOpacity={0.7}
-                >
-                  <MaterialCommunityIcons name="swap-horizontal" size={18} color={theme.primary} />
-                  <Text style={[styles.detailTransferBtnText, { color: theme.primary }]}>
-                    Transfer Funds From This Wallet
-                  </Text>
-                </TouchableOpacity>
+                {/* TRANSFER & RECONCILE ACTION PILLS */}
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <TouchableOpacity
+                    style={[styles.detailTransferBtn, { flex: 1, backgroundColor: theme.pillBg }]}
+                    onPress={() => handleOpenTransfer(currentSelectedWallet.id)}
+                    activeOpacity={0.7}
+                  >
+                    <MaterialCommunityIcons name="swap-horizontal" size={16} color={theme.primary} />
+                    <Text style={[styles.detailTransferBtnText, { color: theme.primary }]}>
+                      Transfer
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.detailTransferBtn, { flex: 1, backgroundColor: theme.primaryContainer }]}
+                    onPress={handleOpenReconcile}
+                    activeOpacity={0.7}
+                  >
+                    <MaterialCommunityIcons name="scale-balance" size={16} color={theme.onPrimaryContainer} />
+                    <Text style={[styles.detailTransferBtnText, { color: theme.onPrimaryContainer }]}>
+                      Reconcile
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             )}
 
@@ -1324,6 +1556,74 @@ export const WalletsScreen: React.FC = () => {
                 <Text style={[styles.detailTxSectionTitle, { color: theme.onSurface }]}>
                   Transactions ({walletTransactions.length})
                 </Text>
+              </View>
+            </View>
+
+            {/* TYPE FILTER CHIPS + SEARCH */}
+            <View style={{ gap: 8, marginBottom: 10 }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                {(
+                  [
+                    { key: 'all', label: 'All' },
+                    { key: 'expense', label: 'Out ↗' },
+                    { key: 'income', label: 'In ↙' },
+                    { key: 'transfer', label: 'Transfers' },
+                  ] as const
+                ).map((chip) => {
+                  const active = walletTypeFilter === chip.key;
+                  return (
+                    <TouchableOpacity
+                      key={chip.key}
+                      onPress={() => setWalletTypeFilter(chip.key)}
+                      style={{
+                        paddingHorizontal: 11,
+                        paddingVertical: 5,
+                        borderRadius: M3Shape.full,
+                        backgroundColor: active ? theme.primaryContainer : theme.cardBg,
+                        borderWidth: 1,
+                        borderColor: active ? theme.primary : theme.divider,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: active ? theme.onPrimaryContainer : theme.onSurfaceVariant,
+                        }}
+                      >
+                        {chip.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  borderRadius: M3Shape.medium,
+                  backgroundColor: theme.cardBg,
+                  borderWidth: 1,
+                  borderColor: theme.divider,
+                }}
+              >
+                <MaterialCommunityIcons name="magnify" size={16} color={theme.onSurfaceVariant} />
+                <TextInput
+                  style={{ flex: 1, fontSize: 13, color: theme.onSurface, padding: 0 }}
+                  placeholder="Search note, category, amount..."
+                  placeholderTextColor={theme.onSurfaceVariant}
+                  value={walletSearch}
+                  onChangeText={setWalletSearch}
+                />
+                {walletSearch.length > 0 && (
+                  <TouchableOpacity onPress={() => setWalletSearch('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                    <MaterialCommunityIcons name="close-circle" size={16} color={theme.onSurfaceVariant} />
+                  </TouchableOpacity>
+                )}
               </View>
             </View>
 
@@ -1499,6 +1799,160 @@ export const WalletsScreen: React.FC = () => {
             >
               <MaterialCommunityIcons name="pencil-outline" size={20} color={theme.primary} />
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* RECONCILE WALLET BALANCE MODAL */}
+      <Modal
+        visible={reconcileModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReconcileModalVisible(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: 'rgba(0,0,0,0.55)',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 20,
+          }}
+        >
+          <View
+            style={[
+              {
+                width: '100%',
+                maxWidth: 380,
+                borderRadius: M3Shape.large,
+                backgroundColor: theme.surface,
+                padding: 18,
+                gap: 12,
+              },
+              M3Elevation.level3,
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <MaterialCommunityIcons name="scale-balance" size={20} color={theme.primary} />
+                <Text style={{ fontSize: 16, fontWeight: '800', color: theme.onSurface }}>
+                  Reconcile {currentSelectedWallet?.name || 'Wallet'}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setReconcileModalVisible(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <MaterialCommunityIcons name="close" size={20} color={theme.onSurfaceVariant} />
+              </TouchableOpacity>
+            </View>
+
+            <View
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                padding: 10,
+                borderRadius: M3Shape.small,
+                backgroundColor: theme.pillBg,
+              }}
+            >
+              <Text style={{ fontSize: 12.5, fontWeight: '600', color: theme.onSurfaceVariant }}>App Balance</Text>
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.onSurface }}>
+                {formatCurrency(currentSelectedWallet?.current_balance || 0, settings.base_currency)}
+              </Text>
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.onSurfaceVariant }}>
+                ACTUAL / REAL BALANCE ({settings.base_currency})
+              </Text>
+              <TextInput
+                style={{
+                  borderWidth: 1,
+                  borderColor: theme.divider,
+                  borderRadius: M3Shape.medium,
+                  backgroundColor: theme.pillBg,
+                  color: theme.onSurface,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  fontSize: 16,
+                  fontWeight: '700',
+                }}
+                keyboardType={Platform.OS === 'android' ? 'numeric' : 'decimal-pad'}
+                value={reconcileInputStr}
+                onChangeText={(t) => setReconcileInputStr(formatTypingNumber(t))}
+                placeholder="0"
+                placeholderTextColor={theme.onSurfaceVariant}
+              />
+            </View>
+
+            {(() => {
+              const actual = reconcileInputStr.trim() ? parseCleanNumber(reconcileInputStr) : NaN;
+              const curBal = currentSelectedWallet?.current_balance || 0;
+              if (isNaN(actual)) return null;
+              const diff = Math.round((actual - curBal) * 100) / 100;
+              return (
+                <View
+                  style={{
+                    padding: 10,
+                    borderRadius: M3Shape.small,
+                    backgroundColor:
+                      Math.abs(diff) < 0.01
+                        ? theme.successContainer
+                        : diff < 0
+                          ? theme.errorContainer
+                          : theme.primaryContainer,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: '800',
+                      color:
+                        Math.abs(diff) < 0.01
+                          ? theme.onSuccessContainer
+                          : diff < 0
+                            ? theme.onErrorContainer
+                            : theme.onPrimaryContainer,
+                    }}
+                  >
+                    {Math.abs(diff) < 0.01
+                      ? 'Balances match!'
+                      : `Difference: ${diff > 0 ? '+' : '-'}${formatCurrency(Math.abs(diff), settings.base_currency)} (${
+                          diff < 0 ? 'unrecorded outflow' : 'unrecorded inflow'
+                        })`}
+                  </Text>
+                </View>
+              );
+            })()}
+
+            <View style={{ gap: 8, marginTop: 4 }}>
+              <TouchableOpacity
+                style={{
+                  paddingVertical: 11,
+                  borderRadius: M3Shape.full,
+                  backgroundColor: theme.primary,
+                  alignItems: 'center',
+                }}
+                onPress={handleReconcileAdjustDirect}
+              >
+                <Text style={{ fontSize: 13.5, fontWeight: '800', color: theme.onPrimary }}>
+                  Adjust Balance Only
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  paddingVertical: 11,
+                  borderRadius: M3Shape.full,
+                  backgroundColor: theme.pillBg,
+                  borderWidth: 1,
+                  borderColor: theme.divider,
+                  alignItems: 'center',
+                }}
+                onPress={handleReconcileRecordTx}
+              >
+                <Text style={{ fontSize: 13.5, fontWeight: '700', color: theme.onSurface }}>
+                  Record Adjustment Transaction
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>

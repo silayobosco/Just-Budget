@@ -43,6 +43,11 @@ export const WhoField: React.FC<WhoFieldProps> = ({
     setSettleIouEnabled,
     selectedDebtId,
     setSelectedDebtId,
+    selectedDebtIds,
+    toggleSelectedDebtId,
+    selectedDebts,
+    selectedDebtsRemainingTotal,
+    settlementValidation,
     openLentDebts,
     openBorrowedDebts,
     allOpenDebts,
@@ -59,6 +64,92 @@ export const WhoField: React.FC<WhoFieldProps> = ({
     animateLayout,
     focusAmountInput,
   } = form;
+
+  const renderSettlementValidator = () => {
+    if (!settlementValidation || selectedDebts.length === 0) return null;
+    const isError = settlementValidation.status === 'insufficient_multi' || settlementValidation.status === 'empty';
+    const isExact = settlementValidation.status === 'exact';
+    const isExcess = settlementValidation.status === 'excess';
+    const bg = isError
+      ? theme.errorContainer
+      : isExact
+        ? theme.successContainer
+        : isExcess
+          ? '#FEF3C7'
+          : theme.primaryContainer;
+    const fg = isError
+      ? theme.onErrorContainer
+      : isExact
+        ? theme.onSuccessContainer
+        : isExcess
+          ? '#92400E'
+          : theme.onPrimaryContainer;
+    const iconName = isError
+      ? 'alert-circle-outline'
+      : isExact
+        ? 'check-circle-outline'
+        : isExcess
+          ? 'information-outline'
+          : 'progress-check';
+
+    return (
+      <View style={{ marginTop: 10, gap: 6 }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            paddingHorizontal: 10,
+            paddingVertical: 8,
+            borderRadius: M3Shape.small,
+            backgroundColor: bg,
+          }}
+        >
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <MaterialCommunityIcons name={iconName as any} size={15} color={fg} />
+            <Text style={{ flex: 1, fontSize: 11.5, fontWeight: '700', color: fg }}>
+              {settlementValidation.message}
+            </Text>
+          </View>
+          {!isExact && selectedDebtsRemainingTotal > 0 && (
+            <TouchableOpacity
+              onPress={() => setAmountStr(formatTypingNumber(selectedDebtsRemainingTotal.toString()))}
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: 10,
+                backgroundColor: theme.surface,
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
+                Fill {formatCurrency(selectedDebtsRemainingTotal, currency)}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+        {settlementValidation.walletShortfall > 0 && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: M3Shape.small,
+              backgroundColor: theme.errorContainer,
+            }}
+          >
+            <MaterialCommunityIcons name="wallet-outline" size={14} color={theme.onErrorContainer} />
+            <Text style={{ flex: 1, fontSize: 11.5, fontWeight: '700', color: theme.onErrorContainer }}>
+              {settlementValidation.walletName || 'Selected wallet'} is short by{' '}
+              {formatCurrency(settlementValidation.walletShortfall, currency)} for this payment.
+            </Text>
+          </View>
+        )}
+      </View>
+    );
+  };
 
   // 1. EXPENSE: Paid by (Me / They paid full / Me + others) + Split
   if (formKind === 'expense') {
@@ -161,7 +252,7 @@ export const WhoField: React.FC<WhoFieldProps> = ({
     const iouAccent = theme.primary;
     const iouContainer = theme.primaryContainer;
     const onIouContainer = theme.onPrimaryContainer;
-    const selectedOpenDebt = allOpenDebts.find((d) => d.id === selectedDebtId);
+    const selectedOpenNames = Array.from(new Set(selectedDebts.map((d) => d.person_name)));
 
     return (
       <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.divider }]}>
@@ -187,22 +278,23 @@ export const WhoField: React.FC<WhoFieldProps> = ({
             </View>
             <View style={styles.accordionTitleCol}>
               <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>
-                {iouAction === 'settle' ? 'SELECT OPEN LOAN' : 'PEOPLE / SPLIT'}
+                {iouAction === 'settle' ? 'SELECT OPEN LOAN(S)' : 'PEOPLE / SPLIT'}
               </Text>
               {iouAction === 'settle' ? (
-                selectedOpenDebt ? (
+                selectedDebts.length > 0 ? (
                   <Text style={[styles.categoryBreadcrumbText, { color: theme.onSurface }]} numberOfLines={1}>
-                    <Text style={{ fontWeight: '700' }}>{selectedOpenDebt.person_name}</Text>
+                    <Text style={{ fontWeight: '700' }}>
+                      {selectedDebts.length === 1
+                        ? selectedOpenNames[0]
+                        : `${selectedDebts.length} loans (${selectedOpenNames.join(', ')})`}
+                    </Text>
                     <Text style={{ color: iouAccent, fontWeight: '600' }}>
-                      {`  •  ${formatCurrency(
-                        Math.max(0, selectedOpenDebt.amount - (selectedOpenDebt.paid_amount || 0)),
-                        selectedOpenDebt.currency || currency
-                      )} left`}
+                      {`  •  ${formatCurrency(selectedDebtsRemainingTotal, currency)} left`}
                     </Text>
                   </Text>
                 ) : (
                   <Text style={[styles.categoryPlaceholderText, { color: theme.onSurfaceVariant }]}>
-                    Tap to choose open loan
+                    Tap to choose one or more open loans
                   </Text>
                 )
               ) : splitPeople.length > 0 || iouPersonName.trim() ? (
@@ -243,7 +335,7 @@ export const WhoField: React.FC<WhoFieldProps> = ({
               ) : (
                 allOpenDebts.map((debt) => {
                   const rem = Math.max(0, debt.amount - (debt.paid_amount || 0));
-                  const isSel = debt.id === selectedDebtId;
+                  const isSel = selectedDebtIds.includes(debt.id);
                   return (
                     <TouchableOpacity
                       key={debt.id}
@@ -256,13 +348,8 @@ export const WhoField: React.FC<WhoFieldProps> = ({
                       ]}
                       onPress={() => {
                         animateLayout();
-                        setSelectedDebtId(debt.id);
+                        toggleSelectedDebtId(debt.id);
                         setIouPersonName(debt.person_name);
-                        const cur = parseCleanNumber(amountStr);
-                        if (isNaN(cur) || cur <= 0) {
-                          setAmountStr(formatTypingNumber(rem.toString()));
-                        }
-                        setActiveSheet(form.iouUseWallet && !form.selectedWalletId ? 'wallet' : null);
                       }}
                     >
                       <View style={styles.walletSheetLeft}>
@@ -315,6 +402,7 @@ export const WhoField: React.FC<WhoFieldProps> = ({
             )}
           </View>
         )}
+        {iouAction === 'settle' && renderSettlementValidator()}
       </View>
     );
   }
@@ -339,6 +427,11 @@ export const SplitSettleField: React.FC<WhoFieldProps> = ({
     setSettleIouEnabled,
     selectedDebtId,
     setSelectedDebtId,
+    selectedDebtIds,
+    toggleSelectedDebtId,
+    selectedDebts,
+    selectedDebtsRemainingTotal,
+    settlementValidation,
     openLentDebts,
     openBorrowedDebts,
     existingTxSettlements,
@@ -462,43 +555,119 @@ export const SplitSettleField: React.FC<WhoFieldProps> = ({
             </View>
 
             {settleIouEnabled && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 8, marginTop: 10 }}
-              >
-                {openBorrowedDebts.map((d) => {
-                  const rem = Math.max(0, d.amount - (d.paid_amount || 0));
-                  const selected = selectedDebtId === d.id;
-                  return (
-                    <TouchableOpacity
-                      key={d.id}
+              <>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 8, marginTop: 10 }}
+                >
+                  {openBorrowedDebts.map((d) => {
+                    const rem = Math.max(0, d.amount - (d.paid_amount || 0));
+                    const selected = selectedDebtIds.includes(d.id);
+                    return (
+                      <TouchableOpacity
+                        key={d.id}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                          borderRadius: M3Shape.medium,
+                          borderWidth: 1,
+                          backgroundColor: selected ? theme.errorContainer : theme.pillBg,
+                          borderColor: selected ? theme.error : theme.divider,
+                        }}
+                        onPress={() => toggleSelectedDebtId(d.id)}
+                      >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                          {selected && (
+                            <MaterialCommunityIcons name="check-circle" size={14} color={theme.error} />
+                          )}
+                          <Text style={{ fontSize: 12.5, fontWeight: '800', color: selected ? theme.onErrorContainer : theme.onSurface }}>
+                            {d.person_name}
+                          </Text>
+                        </View>
+                        <Text style={{ fontSize: 11, fontWeight: '600', color: selected ? theme.onErrorContainer : theme.onSurfaceVariant }}>
+                          {formatCurrency(rem, d.currency || currency)} • {d.date}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+                {settlementValidation && selectedDebts.length > 0 && (
+                  <View style={{ marginTop: 10, gap: 6 }}>
+                    <View
                       style={{
-                        paddingHorizontal: 12,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        paddingHorizontal: 10,
                         paddingVertical: 8,
-                        borderRadius: M3Shape.medium,
-                        borderWidth: 1,
-                        backgroundColor: selected ? theme.errorContainer : theme.pillBg,
-                        borderColor: selected ? theme.error : theme.divider,
-                      }}
-                      onPress={() => {
-                        setSelectedDebtId(d.id);
-                        const cur = parseCleanNumber(amountStr);
-                        if (isNaN(cur) || cur <= 0) {
-                          setAmountStr(formatTypingNumber(rem.toString()));
-                        }
+                        borderRadius: M3Shape.small,
+                        backgroundColor:
+                          settlementValidation.status === 'insufficient_multi' || settlementValidation.status === 'empty'
+                            ? theme.errorContainer
+                            : settlementValidation.status === 'exact'
+                              ? theme.successContainer
+                              : settlementValidation.status === 'excess'
+                                ? '#FEF3C7'
+                                : theme.primaryContainer,
                       }}
                     >
-                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: selected ? theme.onErrorContainer : theme.onSurface }}>
-                        {d.person_name}
+                      <Text
+                        style={{
+                          flex: 1,
+                          fontSize: 11.5,
+                          fontWeight: '700',
+                          color:
+                            settlementValidation.status === 'insufficient_multi' || settlementValidation.status === 'empty'
+                              ? theme.onErrorContainer
+                              : settlementValidation.status === 'exact'
+                                ? theme.onSuccessContainer
+                                : settlementValidation.status === 'excess'
+                                  ? '#92400E'
+                                  : theme.onPrimaryContainer,
+                        }}
+                      >
+                        {settlementValidation.message}
                       </Text>
-                      <Text style={{ fontSize: 11, fontWeight: '600', color: selected ? theme.onErrorContainer : theme.onSurfaceVariant }}>
-                        {formatCurrency(rem, d.currency || currency)} • {d.date}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
+                      {settlementValidation.status !== 'exact' && selectedDebtsRemainingTotal > 0 && (
+                        <TouchableOpacity
+                          onPress={() => setAmountStr(formatTypingNumber(selectedDebtsRemainingTotal.toString()))}
+                          style={{
+                            paddingHorizontal: 8,
+                            paddingVertical: 4,
+                            borderRadius: 10,
+                            backgroundColor: theme.surface,
+                          }}
+                        >
+                          <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
+                            Fill {formatCurrency(selectedDebtsRemainingTotal, currency)}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                    {settlementValidation.walletShortfall > 0 && (
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          borderRadius: M3Shape.small,
+                          backgroundColor: theme.errorContainer,
+                        }}
+                      >
+                        <MaterialCommunityIcons name="wallet-outline" size={14} color={theme.onErrorContainer} />
+                        <Text style={{ flex: 1, fontSize: 11.5, fontWeight: '700', color: theme.onErrorContainer }}>
+                          {settlementValidation.walletName || 'Selected wallet'} is short by{' '}
+                          {formatCurrency(settlementValidation.walletShortfall, currency)} for this payment.
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                )}
+              </>
             )}
           </View>
         )}
@@ -599,60 +768,116 @@ export const SplitSettleField: React.FC<WhoFieldProps> = ({
               No open loans owed to you yet.
             </Text>
           ) : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{
-                gap: 8,
-                marginTop: 12,
-                paddingTop: 10,
-                borderTopWidth: 1,
-                borderTopColor: theme.divider,
-              }}
-            >
-              {openLentDebts.map((d) => {
-                const rem = Math.max(0, d.amount - (d.paid_amount || 0));
-                const selected = selectedDebtId === d.id;
-                return (
-                  <TouchableOpacity
-                    key={d.id}
+            <>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{
+                  gap: 8,
+                  marginTop: 12,
+                  paddingTop: 10,
+                  borderTopWidth: 1,
+                  borderTopColor: theme.divider,
+                }}
+              >
+                {openLentDebts.map((d) => {
+                  const rem = Math.max(0, d.amount - (d.paid_amount || 0));
+                  const selected = selectedDebtIds.includes(d.id);
+                  return (
+                    <TouchableOpacity
+                      key={d.id}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: M3Shape.medium,
+                        borderWidth: 1,
+                        backgroundColor: selected ? theme.successContainer : theme.pillBg,
+                        borderColor: selected ? theme.success : theme.divider,
+                      }}
+                      onPress={() => toggleSelectedDebtId(d.id)}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        {selected && (
+                          <MaterialCommunityIcons name="check-circle" size={14} color={theme.success} />
+                        )}
+                        <Text
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: '700',
+                            color: selected ? theme.onSuccessContainer : theme.onSurface,
+                          }}
+                        >
+                          {d.person_name}
+                        </Text>
+                      </View>
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          color: selected ? theme.onSuccessContainer : theme.onSurfaceVariant,
+                        }}
+                      >
+                        {formatCurrency(rem, d.currency || currency)} left
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+              {settlementValidation && selectedDebts.length > 0 && (
+                <View
+                  style={{
+                    marginTop: 10,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    borderRadius: M3Shape.small,
+                    backgroundColor:
+                      settlementValidation.status === 'insufficient_multi' || settlementValidation.status === 'empty'
+                        ? theme.errorContainer
+                        : settlementValidation.status === 'exact'
+                          ? theme.successContainer
+                          : settlementValidation.status === 'excess'
+                            ? '#FEF3C7'
+                            : theme.primaryContainer,
+                  }}
+                >
+                  <Text
                     style={{
-                      paddingHorizontal: 12,
-                      paddingVertical: 8,
-                      borderRadius: M3Shape.medium,
-                      borderWidth: 1,
-                      backgroundColor: selected ? theme.successContainer : theme.pillBg,
-                      borderColor: selected ? theme.success : theme.divider,
-                    }}
-                    onPress={() => {
-                      setSelectedDebtId(d.id);
-                      const cur = parseCleanNumber(amountStr);
-                      if (isNaN(cur) || cur <= 0) {
-                        setAmountStr(formatTypingNumber(rem.toString()));
-                      }
+                      flex: 1,
+                      fontSize: 11.5,
+                      fontWeight: '700',
+                      color:
+                        settlementValidation.status === 'insufficient_multi' || settlementValidation.status === 'empty'
+                          ? theme.onErrorContainer
+                          : settlementValidation.status === 'exact'
+                            ? theme.onSuccessContainer
+                            : settlementValidation.status === 'excess'
+                              ? '#92400E'
+                              : theme.onPrimaryContainer,
                     }}
                   >
-                    <Text
+                    {settlementValidation.message}
+                  </Text>
+                  {settlementValidation.status !== 'exact' && selectedDebtsRemainingTotal > 0 && (
+                    <TouchableOpacity
+                      onPress={() => setAmountStr(formatTypingNumber(selectedDebtsRemainingTotal.toString()))}
                       style={{
-                        fontSize: 12.5,
-                        fontWeight: '700',
-                        color: selected ? theme.onSuccessContainer : theme.onSurface,
+                        paddingHorizontal: 8,
+                        paddingVertical: 4,
+                        borderRadius: 10,
+                        backgroundColor: theme.surface,
                       }}
                     >
-                      {d.person_name}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 11,
-                        color: selected ? theme.onSuccessContainer : theme.onSurfaceVariant,
-                      }}
-                    >
-                      {formatCurrency(rem, d.currency || currency)} left
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
+                        Fill {formatCurrency(selectedDebtsRemainingTotal, currency)}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+            </>
           ))}
       </View>
     );

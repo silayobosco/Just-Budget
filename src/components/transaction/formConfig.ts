@@ -28,6 +28,9 @@ export interface ValidationContext {
   splitTotalOwedByOthers: number;
   settleIouEnabled: boolean;
   selectedDebtId: string;
+  selectedDebtIds: string[];
+  selectedDebtsRemainingTotal: number;
+  selectedDebtsMinToReachAll: number;
   selectedWalletId: string;
   selectedToWalletId: string;
   selectedCategoryId: string;
@@ -64,10 +67,21 @@ export const FORM_VALIDATION: Record<FormKind, readonly ValidationRule[]> = {
   expense: [
     validateAmount,
     (ctx) => {
-      if (ctx.settleIouEnabled && !ctx.selectedDebtId) {
+      if (ctx.settleIouEnabled && ctx.selectedDebtIds.length === 0) {
         return {
           title: 'Select a Loan',
-          message: 'Choose which borrowed loan this expense is repaying, or turn off Settle Borrowed Loan.',
+          message: 'Choose which borrowed loan(s) this payment is repaying, or turn off Settle Borrowed Loan.',
+        };
+      }
+      if (
+        ctx.settleIouEnabled &&
+        ctx.selectedDebtIds.length > 1 &&
+        ctx.parsedAmount <= ctx.selectedDebtsMinToReachAll + 0.001
+      ) {
+        return {
+          title: 'Amount Too Low for Selected Loans',
+          message: `The entered amount isn't enough to reach all ${ctx.selectedDebtIds.length} selected loans. Increase the amount or deselect a loan.`,
+          focusAmount: true,
         };
       }
       return null;
@@ -128,10 +142,21 @@ export const FORM_VALIDATION: Record<FormKind, readonly ValidationRule[]> = {
   income: [
     validateAmount,
     (ctx) => {
-      if (ctx.settleIouEnabled && !ctx.selectedDebtId) {
+      if (ctx.settleIouEnabled && ctx.selectedDebtIds.length === 0) {
         return {
           title: 'Select a Loan',
-          message: 'Choose which open loan this income is repaying, or turn off Settle Open Loan.',
+          message: 'Choose which open loan(s) this inflow is repaying, or turn off Settle Open Loan.',
+        };
+      }
+      if (
+        ctx.settleIouEnabled &&
+        ctx.selectedDebtIds.length > 1 &&
+        ctx.parsedAmount <= ctx.selectedDebtsMinToReachAll + 0.001
+      ) {
+        return {
+          title: 'Amount Too Low for Selected Loans',
+          message: `The entered amount isn't enough to reach all ${ctx.selectedDebtIds.length} selected loans. Increase the amount or deselect a loan.`,
+          focusAmount: true,
         };
       }
       return null;
@@ -188,11 +213,21 @@ export const FORM_VALIDATION: Record<FormKind, readonly ValidationRule[]> = {
     validateAmount,
     (ctx) => {
       if (ctx.iouAction === 'settle') {
-        if (!ctx.selectedDebtId) {
+        if (ctx.selectedDebtIds.length === 0) {
           return {
             title: 'Select an Open Loan',
-            message: 'Tap to choose which open loan is being settled.',
+            message: 'Tap to choose which open loan(s) are being settled.',
             focusSheet: 'iou',
+          };
+        }
+        if (
+          ctx.selectedDebtIds.length > 1 &&
+          ctx.parsedAmount <= ctx.selectedDebtsMinToReachAll + 0.001
+        ) {
+          return {
+            title: 'Amount Too Low for Selected Loans',
+            message: `The entered amount isn't enough to reach all ${ctx.selectedDebtIds.length} selected loans. Increase the amount or deselect a loan.`,
+            focusAmount: true,
           };
         }
       } else {

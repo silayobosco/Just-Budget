@@ -66,6 +66,7 @@ export const BudgetCycleModal: React.FC<BudgetCycleModalProps> = ({
   const [customBudget, setCustomBudget] = useState<string>('');
   const [customIncome, setCustomIncome] = useState<string>('');
   const [isRangePickerOpen, setIsRangePickerOpen] = useState<boolean>(false);
+  const [editingCycleForRange, setEditingCycleForRange] = useState<BudgetCycle | null>(null);
 
   // Synchronize state when modal opens
   useEffect(() => {
@@ -463,6 +464,118 @@ export const BudgetCycleModal: React.FC<BudgetCycleModalProps> = ({
                     isDarkMode={isDarkMode}
                   />
                 </View>
+
+                {/* 1D. Saved & Past Cycles (Edit start/end dates or delete stale cycles) */}
+                {allCycles.length > 0 && (
+                  <View style={styles.groupCard}>
+                    <Text style={[styles.groupTitle, { color: theme.onSurface }]}>Saved & Past Cycles</Text>
+                    <Text style={[styles.subHint, { color: theme.onSurfaceVariant, marginBottom: 8 }]}>
+                      Adjust start/end dates of any cycle to fix gaps between periods.
+                    </Text>
+                    <View style={{ gap: 8 }}>
+                      {[...allCycles]
+                        .sort((a, b) => b.start_date.localeCompare(a.start_date))
+                        .map((c) => {
+                          const isCur = c.id === currentCycle?.id;
+                          return (
+                            <View
+                              key={c.id}
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                paddingHorizontal: 12,
+                                paddingVertical: 10,
+                                borderRadius: M3Shape.medium,
+                                backgroundColor: isCur ? theme.primaryContainer : theme.pillBg,
+                                borderWidth: 1,
+                                borderColor: isCur ? theme.primary : theme.divider,
+                                gap: 8,
+                              }}
+                            >
+                              <View style={{ flex: 1, gap: 2 }}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                  <Text
+                                    style={{
+                                      fontSize: 13,
+                                      fontWeight: '700',
+                                      color: isCur ? theme.onPrimaryContainer : theme.onSurface,
+                                    }}
+                                    numberOfLines={1}
+                                  >
+                                    {c.name}
+                                  </Text>
+                                  {isCur && (
+                                    <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 8, backgroundColor: theme.primary }}>
+                                      <Text style={{ fontSize: 10, fontWeight: '800', color: theme.onPrimary }}>Active</Text>
+                                    </View>
+                                  )}
+                                </View>
+                                <Text
+                                  style={{
+                                    fontSize: 11.5,
+                                    color: isCur ? theme.onPrimaryContainer : theme.onSurfaceVariant,
+                                  }}
+                                >
+                                  {c.start_date} → {c.end_date}
+                                </Text>
+                              </View>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <TouchableOpacity
+                                  style={{
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    paddingHorizontal: 10,
+                                    paddingVertical: 6,
+                                    borderRadius: M3Shape.full,
+                                    backgroundColor: theme.surface,
+                                    borderWidth: 1,
+                                    borderColor: theme.divider,
+                                  }}
+                                  onPress={() => setEditingCycleForRange(c)}
+                                  activeOpacity={0.75}
+                                  accessibilityLabel={`Edit dates for ${c.name}`}
+                                >
+                                  <MaterialCommunityIcons name="calendar-edit" size={14} color={theme.primary} />
+                                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.primary }}>Edit</Text>
+                                </TouchableOpacity>
+                                {!isCur && allCycles.length > 1 && (
+                                  <TouchableOpacity
+                                    style={{
+                                      padding: 6,
+                                      borderRadius: M3Shape.full,
+                                      backgroundColor: theme.errorContainer,
+                                    }}
+                                    onPress={() => {
+                                      Alert.alert(
+                                        'Delete Cycle?',
+                                        `Remove "${c.name}" (${c.start_date} → ${c.end_date})? Your transactions will not be deleted.`,
+                                        [
+                                          { text: 'Cancel', style: 'cancel' },
+                                          {
+                                            text: 'Delete',
+                                            style: 'destructive',
+                                            onPress: async () => {
+                                              await deleteBudgetCycle(c.id);
+                                            },
+                                          },
+                                        ]
+                                      );
+                                    }}
+                                    activeOpacity={0.75}
+                                    accessibilityLabel={`Delete cycle ${c.name}`}
+                                  >
+                                    <MaterialCommunityIcons name="trash-can-outline" size={14} color={theme.onErrorContainer} />
+                                  </TouchableOpacity>
+                                )}
+                              </View>
+                            </View>
+                          );
+                        })}
+                    </View>
+                  </View>
+                )}
               </View>
             )}
 
@@ -678,11 +791,26 @@ export const BudgetCycleModal: React.FC<BudgetCycleModalProps> = ({
     </Modal>
 
     <DateRangePickerModal
-      visible={isRangePickerOpen}
-      initialStartDate={customStart}
-      initialEndDate={customEnd}
-      onClose={() => setIsRangePickerOpen(false)}
-      onSave={(newStart, newEnd) => {
+      visible={isRangePickerOpen || Boolean(editingCycleForRange)}
+      initialStartDate={editingCycleForRange ? editingCycleForRange.start_date : customStart}
+      initialEndDate={editingCycleForRange ? editingCycleForRange.end_date : customEnd}
+      onClose={() => {
+        setIsRangePickerOpen(false);
+        setEditingCycleForRange(null);
+      }}
+      onSave={async (newStart, newEnd) => {
+        if (editingCycleForRange) {
+          await updateBudgetCycle({
+            id: editingCycleForRange.id,
+            name: formatCycleDateRange(newStart, newEnd),
+            start_date: newStart,
+            end_date: newEnd,
+            target_budget: editingCycleForRange.target_budget,
+            target_income: editingCycleForRange.target_income,
+          });
+          setEditingCycleForRange(null);
+          return;
+        }
         setCustomStart(newStart);
         setCustomEnd(newEnd);
         if (!customName || customName === 'New Custom Period' || customName.includes('–')) {
