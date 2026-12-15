@@ -21,6 +21,7 @@ import { formatCurrency, formatCycleDateRange, getRegularCycleDates, formatTypin
 import { getProjectedBillOccurrences, BillOccurrence } from '../utils/recurring';
 import { DateRangePickerModal } from '../components/DateRangePickerModal';
 import { CycleModeSwitcherModal } from '../components/CycleModeSwitcherModal';
+import { SwipeableRow } from '../components/SwipeableRow';
 import { TransactionDetailModal } from '../components/TransactionDetailModal';
 import { TransactionDetailsModal } from '../components/TransactionDetailsModal';
 import { CategoryManagerModal } from '../components/CategoryManagerModal';
@@ -227,6 +228,8 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
 
   // Transaction Detail & Edit Modal states
   const [viewingTransaction, setViewingTransaction] = useState<Transaction | null>(null);
+  const [openSwipeTxId, setOpenSwipeTxId] = useState<string | null>(null);
+  const [isSwipingRow, setIsSwipingRow] = useState<boolean>(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [editModalVisible, setEditModalVisible] = useState(false);
 
@@ -1826,6 +1829,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
       {/* 3. CONTINUOUS DAY-BY-DAY TRANSACTIONS SCROLL LIST GROUPED BY CYCLES */}
       <ScrollView
         ref={transactionsScrollRef}
+        scrollEnabled={!isSwipingRow}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.transactionsScrollContent}
         onScroll={handleTransactionsScroll}
@@ -2149,14 +2153,43 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
                             </View>
                           ) : null}
 
-                          <TouchableOpacity
-                            style={[
-                              styles.dayTxItem,
-                              { backgroundColor: theme.cardBg, borderColor: theme.divider },
-                            ]}
-                            onPress={() => setViewingTransaction(tx)}
-                            activeOpacity={0.7}
+                          <SwipeableRow
+                            theme={theme}
+                            isOpen={openSwipeTxId === tx.id}
+                            onOpen={() => setOpenSwipeTxId(tx.id)}
+                            onClose={() => setOpenSwipeTxId((prev) => (prev === tx.id ? null : prev))}
+                            onSwipeStart={() => setIsSwipingRow(true)}
+                            onSwipeEnd={() => setIsSwipingRow(false)}
+                            onEdit={() => handleStartEdit(tx)}
+                            onDelete={() => {
+                              Alert.alert(
+                                'Delete Transaction?',
+                                `Delete "${mainTitle}" (${formatCurrency(tx.amount, tx.currency || settings.base_currency)})?`,
+                                [
+                                  { text: 'Cancel', style: 'cancel' },
+                                  {
+                                    text: 'Delete',
+                                    style: 'destructive',
+                                    onPress: () => deleteTransaction(tx.id),
+                                  },
+                                ]
+                              );
+                            }}
                           >
+                            <TouchableOpacity
+                              style={[
+                                styles.dayTxItem,
+                                { backgroundColor: theme.cardBg, borderColor: theme.divider },
+                              ]}
+                              onPress={() => {
+                                if (openSwipeTxId) {
+                                  setOpenSwipeTxId(null);
+                                  return;
+                                }
+                                setViewingTransaction(tx);
+                              }}
+                              activeOpacity={0.7}
+                            >
                             <View
                               style={[
                                 styles.catDot,
@@ -2206,13 +2239,14 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
                                 );
                               })()}
                             </View>
-                            <MaterialCommunityIcons
-                              name="chevron-right"
-                              size={18}
-                              color={theme.onSurfaceVariant}
-                              style={{ marginLeft: 6 }}
-                            />
-                          </TouchableOpacity>
+                              <MaterialCommunityIcons
+                                name="chevron-right"
+                                size={18}
+                                color={theme.onSurfaceVariant}
+                                style={{ marginLeft: 6 }}
+                              />
+                            </TouchableOpacity>
+                          </SwipeableRow>
                         </View>
                       );
                     })
