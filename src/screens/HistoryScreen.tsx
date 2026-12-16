@@ -26,7 +26,7 @@ import { TransactionDetailModal } from '../components/TransactionDetailModal';
 import { TransactionDetailsModal } from '../components/TransactionDetailsModal';
 import { CategoryManagerModal } from '../components/CategoryManagerModal';
 import { DebtsModal } from '../components/DebtsModal';
-import { Transaction, BudgetCycle, TransactionType, BillFrequency, RecurrenceEndType, RecurringBill } from '../types';
+import { Transaction, BudgetCycle, TransactionType, BillFrequency, RecurrenceEndType, RecurringBill, DebtItem } from '../types';
 
 interface CalendarScreenProps {
   onNavigateTab?: (tab: any) => void;
@@ -49,6 +49,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
     wallets,
     debts,
     debtSettlements,
+    deleteDebt,
     remainingCycleBalance,
     spentInCycle,
     totalConvertedBalance,
@@ -228,6 +229,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
 
   // Transaction Detail & Edit Modal states
   const [viewingTransaction, setViewingTransaction] = useState<Transaction | null>(null);
+  const [editingLoan, setEditingLoan] = useState<DebtItem | null>(null);
   const [openSwipeTxId, setOpenSwipeTxId] = useState<string | null>(null);
   const [isSwipingRow, setIsSwipingRow] = useState<boolean>(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -2257,68 +2259,90 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
                     const isLent = loan.type === 'lent';
                     const loanWallet = wallets.find((w) => w.id === loan.wallet_id);
                     const loanCurr = loan.currency || settings.base_currency;
+                    const loanTitle = isLent ? `Lent to ${loan.person_name}` : `Borrowed from ${loan.person_name}`;
                     return (
-                      <TouchableOpacity
-                        key={loan.id}
-                        style={[
-                          styles.dayTxItem,
-                          {
-                            backgroundColor: isDarkMode ? 'rgba(99, 102, 241, 0.10)' : theme.cardBg,
-                            borderColor: isDarkMode ? 'rgba(129, 140, 248, 0.35)' : theme.divider,
-                            marginTop: 6,
-                          },
-                          M3Elevation.level1,
-                        ]}
-                        onPress={() => setDebtsModalVisible(true)}
-                        activeOpacity={0.75}
-                      >
-                        <View
-                          style={[
-                            styles.catDot,
-                            {
-                              backgroundColor: isLent ? '#4F46E5' : '#D97706',
-                              width: 28,
-                              height: 28,
-                              borderRadius: 14,
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            },
-                          ]}
+                      <View key={loan.id} style={{ marginTop: 6 }}>
+                        <SwipeableRow
+                          theme={theme}
+                          onSwipeStart={() => setIsSwipingRow(true)}
+                          onSwipeEnd={() => setIsSwipingRow(false)}
+                          onEdit={() => setEditingLoan(loan)}
+                          onDelete={() => {
+                            Alert.alert(
+                              'Delete Loan?',
+                              `Delete "${loanTitle}" (${formatCurrency(loan.amount, loanCurr)})?`,
+                              [
+                                { text: 'Cancel', style: 'cancel' },
+                                {
+                                  text: 'Delete',
+                                  style: 'destructive',
+                                  onPress: () => deleteDebt(loan.id),
+                                },
+                              ]
+                            );
+                          }}
                         >
-                          <MaterialCommunityIcons name="handshake-outline" size={14} color="#FFFFFF" />
-                        </View>
-                        <View style={{ flex: 1, marginLeft: 10 }}>
-                          <Text style={[styles.dayTxTitle, { color: theme.onSurface }]} numberOfLines={1}>
-                            {isLent ? `Lent to ${loan.person_name}` : `Borrowed from ${loan.person_name}`}
-                          </Text>
-                          <Text style={[styles.dayTxMeta, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
-                            {[
-                              loanWallet?.name,
-                              loan.status === 'settled' ? 'Settled' : 'Open Loan',
-                              loan.note || null,
-                            ]
-                              .filter(Boolean)
-                              .join(' • ')}
-                          </Text>
-                        </View>
-                        <View style={{ alignItems: 'flex-end' }}>
-                          <Text
+                          <TouchableOpacity
                             style={[
-                              styles.dayTxAmount,
-                              { color: isLent ? '#6366F1' : '#D97706' },
+                              styles.dayTxItem,
+                              {
+                                backgroundColor: isDarkMode ? 'rgba(99, 102, 241, 0.10)' : theme.cardBg,
+                                borderColor: isDarkMode ? 'rgba(129, 140, 248, 0.35)' : theme.divider,
+                              },
+                              M3Elevation.level1,
                             ]}
+                            onPress={() => setEditingLoan(loan)}
+                            activeOpacity={0.75}
                           >
-                            {isLent ? '-' : '+'}
-                            {formatCurrency(loan.amount, loanCurr)}
-                          </Text>
-                        </View>
-                        <MaterialCommunityIcons
-                          name="chevron-right"
-                          size={18}
-                          color={theme.onSurfaceVariant}
-                          style={{ marginLeft: 6 }}
-                        />
-                      </TouchableOpacity>
+                            <View
+                              style={[
+                                styles.catDot,
+                                {
+                                  backgroundColor: isLent ? '#4F46E5' : '#D97706',
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 14,
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                },
+                              ]}
+                            >
+                              <MaterialCommunityIcons name="handshake-outline" size={14} color="#FFFFFF" />
+                            </View>
+                            <View style={{ flex: 1, marginLeft: 10 }}>
+                              <Text style={[styles.dayTxTitle, { color: theme.onSurface }]} numberOfLines={1}>
+                                {loanTitle}
+                              </Text>
+                              <Text style={[styles.dayTxMeta, { color: theme.onSurfaceVariant }]} numberOfLines={1}>
+                                {[
+                                  loanWallet?.name,
+                                  loan.status === 'settled' ? 'Settled' : 'Open Loan',
+                                  loan.note || null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' • ')}
+                              </Text>
+                            </View>
+                            <View style={{ alignItems: 'flex-end' }}>
+                              <Text
+                                style={[
+                                  styles.dayTxAmount,
+                                  { color: isLent ? '#6366F1' : '#D97706' },
+                                ]}
+                              >
+                                {isLent ? '-' : '+'}
+                                {formatCurrency(loan.amount, loanCurr)}
+                              </Text>
+                            </View>
+                            <MaterialCommunityIcons
+                              name="chevron-right"
+                              size={18}
+                              color={theme.onSurfaceVariant}
+                              style={{ marginLeft: 6 }}
+                            />
+                          </TouchableOpacity>
+                        </SwipeableRow>
+                      </View>
                     );
                   })}
 
@@ -2561,6 +2585,28 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
         onEdit={handleStartEdit}
         onDelete={deleteTransaction}
       />
+
+      {/* EDIT STANDALONE LOAN MODAL */}
+      {Boolean(editingLoan) && (
+        <TransactionDetailsModal
+          visible={Boolean(editingLoan)}
+          txType="expense"
+          initialIouMode={true}
+          initialIouAction={editingLoan?.type === 'borrowed' ? 'borrowed' : 'lent'}
+          initialDebt={editingLoan}
+          initialAmount={editingLoan?.amount || 0}
+          initialWalletId={editingLoan?.wallet_id || wallets[0]?.id || ''}
+          wallets={wallets}
+          categories={categories}
+          theme={theme}
+          baseCurrency={settings.base_currency}
+          onClose={() => setEditingLoan(null)}
+          onSave={async (tx) => {
+            await addTransaction(tx);
+          }}
+          onAddSubcategory={addSubcategory}
+        />
+      )}
 
       {/* EDIT TRANSACTION MODAL */}
       {Boolean(editingTransaction) && (

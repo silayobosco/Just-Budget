@@ -9,7 +9,7 @@ import { BudgetCycleModal } from './src/components/BudgetCycleModal';
 import { OnboardingModal } from './src/components/OnboardingModal';
 import { AppLockOverlay } from './src/components/AppLockOverlay';
 import { HomeScreen } from './src/screens/HomeScreen';
-import { CalendarScreen } from './src/screens/CalendarScreen';
+import { CalendarScreen } from './src/screens/HistoryScreen';
 import { WalletsScreen } from './src/screens/WalletsScreen';
 import { AnalyticsScreen } from './src/screens/AnalyticsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';

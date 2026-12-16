@@ -136,6 +136,7 @@ export function useTransactionForm({
     debtSettlements,
     undoTransactionDebtSettlements,
     getLastCreatedTransactionId,
+    addTransaction,
   } = useBudget();
 
   const [currentType, setCurrentType] = useState<TransactionType>(defaultTxType);
@@ -856,7 +857,12 @@ export function useTransactionForm({
       }
     }
 
-    const performSave = async (recordExcessAsCredit: boolean) => {
+    const performSave = async (recordExcessAsCredit: boolean, tipSplitAmount = 0) => {
+      const hasTipSplit = !recordExcessAsCredit && tipSplitAmount > 0.009;
+      const settlePortion = hasTipSplit
+        ? Math.max(0, Math.round((parsed - tipSplitAmount) * 100) / 100)
+        : parsed;
+
       if (formKind === 'loan') {
         const walletIdForIou =
           iouUseWallet && selectedWalletId ? selectedWalletId : undefined;
@@ -889,24 +895,48 @@ export function useTransactionForm({
           if (walletIdForIou && primaryDebt) {
             const settleTxType: TransactionType =
               primaryDebt.type === 'lent' ? 'income' : 'expense';
-            await onSave({
-              amount: parsed,
-              wallet_id: walletIdForIou,
-              type: settleTxType,
-              category_id: primaryDebt.type === 'lent' ? 'cat-loans-in' : 'cat-loans-out',
-              currency,
-              date: dateStr,
-              time: timeStr,
-              is_paid: true,
-              tax_amount: 0,
-              note:
-                note.trim() ||
-                `Loan settlement (${uniquePeople.join(', ')})`,
-              media_uri: mediaUri || undefined,
-            });
-            createdTxId = getLastCreatedTransactionId() || undefined;
+            if (settlePortion > 0.009) {
+              await onSave({
+                amount: settlePortion,
+                wallet_id: walletIdForIou,
+                type: settleTxType,
+                category_id: primaryDebt.type === 'lent' ? 'cat-loans-in' : 'cat-loans-out',
+                currency,
+                date: dateStr,
+                time: timeStr,
+                is_paid: true,
+                tax_amount: 0,
+                note:
+                  note.trim() ||
+                  `Loan settlement (${uniquePeople.join(', ')})`,
+                media_uri: mediaUri || undefined,
+              });
+              createdTxId = getLastCreatedTransactionId() || undefined;
+            }
+            if (hasTipSplit) {
+              const tipCatId =
+                settleTxType === 'income'
+                  ? categories.some((c) => c.id === 'cat-rewards')
+                    ? 'cat-rewards'
+                    : undefined
+                  : categories.some((c) => c.id === 'cat-gifts-expense')
+                    ? 'cat-gifts-expense'
+                    : undefined;
+              await addTransaction({
+                amount: tipSplitAmount,
+                wallet_id: walletIdForIou,
+                type: settleTxType,
+                category_id: tipCatId,
+                currency,
+                date: dateStr,
+                time: timeStr,
+                is_paid: true,
+                tax_amount: 0,
+                note: `Tip / Extra (${uniquePeople.join(', ')})`,
+              });
+            }
           }
-          let remPayment = parsed;
+          let remPayment = settlePortion;
           for (let i = 0; i < selectedDebts.length; i++) {
             const d = selectedDebts[i];
             const isLast = i === selectedDebts.length - 1;
@@ -916,6 +946,7 @@ export function useTransactionForm({
               await recordDebtPayment(d.id, applyAmt, {
                 recordExcessAsCredit: isLast ? recordExcessAsCredit : false,
                 transactionId: createdTxId,
+                disableSpillover: true,
               });
               remPayment = Math.max(0, Math.round((remPayment - applyAmt) * 100) / 100);
             }
@@ -1240,8 +1271,14 @@ export function useTransactionForm({
       }
 
       // Standard Expense / Income / Transfer
+      const isStandardSettleWithTip =
+        (formKind === 'income' || formKind === 'expense') &&
+        settleIouEnabled &&
+        selectedDebts.length > 0 &&
+        hasTipSplit;
+
       await onSave({
-        amount: parsed,
+        amount: isStandardSettleWithTip ? settlePortion : parsed,
         wallet_id: selectedWalletId,
         to_wallet_id: formKind === 'transfer' ? selectedToWalletId : undefined,
         category_id: formKind === 'transfer' ? undefined : selectedCategoryId || undefined,
@@ -1300,7 +1337,7 @@ export function useTransactionForm({
           isEditing && initialTransactionId
             ? initialTransactionId
             : getLastCreatedTransactionId() || undefined;
-        let remPayment = parsed;
+        let remPayment = isStandardSettleWithTip ? settlePortion : parsed;
         for (let i = 0; i < selectedDebts.length; i++) {
           const d = selectedDebts[i];
           const isLast = i === selectedDebts.length - 1;
@@ -1310,9 +1347,33 @@ export function useTransactionForm({
             await recordDebtPayment(d.id, applyAmt, {
               recordExcessAsCredit: isLast ? recordExcessAsCredit : false,
               transactionId: txId,
+              disableSpillover: true,
             });
             remPayment = Math.max(0, Math.round((remPayment - applyAmt) * 100) / 100);
           }
+        }
+        if (isStandardSettleWithTip && selectedWalletId) {
+          const uniquePeople = Array.from(new Set(selectedDebts.map((d) => d.person_name.trim())));
+          const tipCatId =
+            currentType === 'income'
+              ? categories.some((c) => c.id === 'cat-rewards')
+                ? 'cat-rewards'
+                : undefined
+              : categories.some((c) => c.id === 'cat-gifts-expense')
+                ? 'cat-gifts-expense'
+                : undefined;
+          await addTransaction({
+            amount: tipSplitAmount,
+            wallet_id: selectedWalletId,
+            type: currentType,
+            category_id: tipCatId,
+            currency,
+            date: dateStr,
+            time: timeStr,
+            is_paid: isPaid,
+            tax_amount: 0,
+            note: `Tip / Extra (${uniquePeople.join(', ')})`,
+          });
         }
       }
       onClose();
@@ -1327,25 +1388,10 @@ export function useTransactionForm({
 
     if (activeSettleDebts.length > 0) {
       const lastDebt = activeSettleDebts[activeSettleDebts.length - 1];
-      const selectedIdSet = new Set(activeSettleDebts.map((d) => d.id));
-      const normalizedPerson = lastDebt.person_name.trim().toLowerCase();
-      const otherOpenTotal = debts
-        .filter(
-          (d) =>
-            !selectedIdSet.has(d.id) &&
-            d.status === 'open' &&
-            d.type === lastDebt.type &&
-            d.person_name.trim().toLowerCase() === normalizedPerson
-        )
-        .reduce((sum, d) => sum + Math.max(0, d.amount - (d.paid_amount || 0)), 0);
-
-      const unabsorbedExcess = Math.round((parsed - selectedDebtsRemainingTotal - otherOpenTotal) * 100) / 100;
+      const unabsorbedExcess = Math.round((parsed - selectedDebtsRemainingTotal) * 100) / 100;
       if (unabsorbedExcess > 0.009) {
         const excessLabel = formatCurrency(unabsorbedExcess, lastDebt.currency || currency);
-        const absorbedLabel =
-          otherOpenTotal > 0.009
-            ? `After settling the selected loan(s) and ${formatCurrency(otherOpenTotal, lastDebt.currency || currency)} of ${lastDebt.person_name}'s other open loans, ${excessLabel} remains.`
-            : `This payment exceeds the selected loan(s) by ${excessLabel}.`;
+        const absorbedLabel = `This payment exceeds the selected loan(s) by ${excessLabel}.`;
         Alert.alert(
           'Payment Exceeds Loan',
           `${absorbedLabel} How should we record the extra ${excessLabel}?`,
@@ -1354,7 +1400,7 @@ export function useTransactionForm({
             {
               text: 'Tip / Extra (No Loan)',
               onPress: () => {
-                performSave(false);
+                performSave(false, unabsorbedExcess);
               },
             },
             {

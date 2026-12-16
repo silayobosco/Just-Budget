@@ -225,7 +225,7 @@ interface BudgetContextType {
   recordDebtPayment: (
     id: string,
     paymentAmount: number,
-    options?: { recordExcessAsCredit?: boolean; transactionId?: string }
+    options?: { recordExcessAsCredit?: boolean; transactionId?: string; disableSpillover?: boolean }
   ) => Promise<void>;
   offsetMutualDebts: (personName: string, maxAmount?: number, preferredDebtIds?: string | string[]) => Promise<number>;
   deleteDebt: (id: string) => Promise<void>;
@@ -1348,6 +1348,27 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ]
       );
 
+      // 2b. Keep linked split/origin loans on the same date, currency & wallet as parent
+      db.runSync(
+        `UPDATE debts SET date = ?, currency = ?, wallet_id = CASE WHEN wallet_id IS NOT NULL THEN ? ELSE NULL END, updated_at = ? WHERE origin_transaction_id = ?`,
+        [params.date, newCurrency, params.wallet_id, nowIso, params.id]
+      );
+      if (Math.abs(params.amount - tx.amount) > 0.009) {
+        const linkedDebts = db.getAllSync<DebtItem>(
+          `SELECT * FROM debts WHERE origin_transaction_id = ?`,
+          [params.id]
+        );
+        if (linkedDebts.length === 1 && Math.abs(linkedDebts[0].amount - tx.amount) < 0.01) {
+          const ld = linkedDebts[0];
+          const nextPaid = Math.min(ld.paid_amount || 0, params.amount);
+          const nextStatus = nextPaid >= params.amount - 0.009 ? 'settled' : 'open';
+          db.runSync(
+            `UPDATE debts SET amount = ?, paid_amount = ?, status = ?, updated_at = ? WHERE id = ?`,
+            [params.amount, nextPaid, nextStatus, nowIso, ld.id]
+          );
+        }
+      }
+
       // 3. Apply new balance effect (if new is paid)
       if (isNewPaid) {
         if (params.type === 'expense') {
@@ -1448,7 +1469,13 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       undoSettlementsInTx(db, id);
-      db.runSync(`UPDATE debts SET origin_transaction_id = NULL WHERE origin_transaction_id = ?`, [id]);
+      const linkedDebtIds = db
+        .getAllSync<{ id: string }>(`SELECT id FROM debts WHERE origin_transaction_id = ?`, [id])
+        .map((r) => r.id);
+      for (const dId of linkedDebtIds) {
+        db.runSync(`DELETE FROM debt_settlements WHERE debt_id = ?`, [dId]);
+      }
+      db.runSync(`DELETE FROM debts WHERE origin_transaction_id = ?`, [id]);
       db.runSync(`DELETE FROM transactions WHERE id = ?`, [id]);
     });
 
@@ -2002,7 +2029,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const recordDebtPayment = async (
     id: string,
     paymentAmount: number,
-    options?: { recordExcessAsCredit?: boolean; transactionId?: string }
+    options?: { recordExcessAsCredit?: boolean; transactionId?: string; disableSpillover?: boolean }
   ) => {
     const db = getDB();
     const target = db.getFirstSync<DebtItem>(`SELECT * FROM debts WHERE id = ?`, [id]);
@@ -2023,7 +2050,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
 
       const spilloverRows: { debt: DebtItem; applied: number }[] = [];
-      if (excess > 0.009) {
+      if (excess > 0.009 && !options?.disableSpillover) {
         const normalizedPerson = target.person_name.trim().toLowerCase();
         const otherOpen = db
           .getAllSync<DebtItem>(
