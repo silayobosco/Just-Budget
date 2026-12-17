@@ -229,7 +229,9 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
 
   // Transaction Detail & Edit Modal states
   const [viewingTransaction, setViewingTransaction] = useState<Transaction | null>(null);
+  const [viewingLoan, setViewingLoan] = useState<DebtItem | null>(null);
   const [editingLoan, setEditingLoan] = useState<DebtItem | null>(null);
+  const [settlingLoan, setSettlingLoan] = useState<DebtItem | null>(null);
   const [openSwipeTxId, setOpenSwipeTxId] = useState<string | null>(null);
   const [isSwipingRow, setIsSwipingRow] = useState<boolean>(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -2291,7 +2293,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
                               },
                               M3Elevation.level1,
                             ]}
-                            onPress={() => setEditingLoan(loan)}
+                            onPress={() => setViewingLoan(loan)}
                             activeOpacity={0.75}
                           >
                             <View
@@ -2574,33 +2576,59 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
 
       {/* TRANSACTION FULL DETAILS MODAL (OPENED WHEN HISTORY ITEM IS CLICKED) */}
       <TransactionDetailModal
-        visible={Boolean(viewingTransaction)}
+        visible={Boolean(viewingTransaction || viewingLoan)}
         transaction={viewingTransaction}
+        debt={viewingLoan}
         categories={categories}
         wallets={wallets}
         recurringBills={recurringBills}
         theme={theme}
         baseCurrency={settings.base_currency}
-        onClose={() => setViewingTransaction(null)}
+        onClose={() => {
+          setViewingTransaction(null);
+          setViewingLoan(null);
+        }}
         onEdit={handleStartEdit}
         onDelete={deleteTransaction}
+        onEditDebt={(d) => {
+          setViewingLoan(null);
+          setEditingLoan(d);
+        }}
+        onSettleDebt={(d) => {
+          setViewingLoan(null);
+          setSettlingLoan(d);
+        }}
+        onDeleteDebt={async (id) => {
+          await deleteDebt(id);
+          setViewingLoan(null);
+        }}
       />
 
-      {/* EDIT STANDALONE LOAN MODAL */}
-      {Boolean(editingLoan) && (
+      {/* EDIT / SETTLE STANDALONE LOAN MODAL */}
+      {Boolean(editingLoan || settlingLoan) && (
         <TransactionDetailsModal
-          visible={Boolean(editingLoan)}
+          visible={Boolean(editingLoan || settlingLoan)}
           txType="expense"
           initialIouMode={true}
-          initialIouAction={editingLoan?.type === 'borrowed' ? 'borrowed' : 'lent'}
+          initialIouAction={
+            settlingLoan
+              ? 'settle'
+              : editingLoan?.type === 'borrowed'
+                ? 'borrowed'
+                : 'lent'
+          }
           initialDebt={editingLoan}
-          initialAmount={editingLoan?.amount || 0}
-          initialWalletId={editingLoan?.wallet_id || wallets[0]?.id || ''}
+          initialDebtId={settlingLoan?.id}
+          initialAmount={(editingLoan || settlingLoan)?.amount || 0}
+          initialWalletId={(editingLoan || settlingLoan)?.wallet_id || wallets[0]?.id || ''}
           wallets={wallets}
           categories={categories}
           theme={theme}
           baseCurrency={settings.base_currency}
-          onClose={() => setEditingLoan(null)}
+          onClose={() => {
+            setEditingLoan(null);
+            setSettlingLoan(null);
+          }}
           onSave={async (tx) => {
             await addTransaction(tx);
           }}
