@@ -28,6 +28,14 @@ import { TransactionDetailsModal } from '../components/TransactionDetailsModal';
 import { DateRangePickerModal } from '../components/DateRangePickerModal';
 import { CycleModeSwitcherModal } from '../components/CycleModeSwitcherModal';
 import { OverdueBillReminderBanner } from '../components/OverdueBillReminderBanner';
+import { SmsImportModal } from '../components/SmsImportModal';
+import { ParsedMnoTransaction } from '../services/mnoParser';
+import {
+  dismissCapturedNotification,
+  getCapturedMnoTransactions,
+  isNativeNotificationCaptureAvailable,
+  subscribeToMnoNotifications,
+} from '../services/mnoNotifications';
 
 import { TabType } from '../components/BottomTabs';
 
@@ -205,6 +213,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [prefilledCategoryId, setPrefilledCategoryId] = useState<string | undefined>(undefined);
   const [prefilledSubcategoryId, setPrefilledSubcategoryId] = useState<string | undefined>(undefined);
   const [prefilledNote, setPrefilledNote] = useState<string | undefined>(undefined);
+  const [prefilledDate, setPrefilledDate] = useState<string | undefined>(undefined);
+  const [prefilledTime, setPrefilledTime] = useState<string | undefined>(undefined);
+  const [prefilledTaxAmount, setPrefilledTaxAmount] = useState<number>(0);
+  const [smsImportModalVisible, setSmsImportModalVisible] = useState<boolean>(false);
+  const [pendingSmsCount, setPendingSmsCount] = useState<number>(0);
+  const [editingCapturedNativeId, setEditingCapturedNativeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isNativeNotificationCaptureAvailable()) return;
+    let active = true;
+    const syncCount = () => {
+      getCapturedMnoTransactions(wallets, categories)
+        .then((items) => {
+          if (active) setPendingSmsCount(items.length);
+        })
+        .catch(() => {});
+    };
+    syncCount();
+    const unsub = subscribeToMnoNotifications(syncCount);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [wallets, categories]);
   const [quickRegisterToast, setQuickRegisterToast] = useState<{
     txId: string | null;
     label: string;
@@ -806,6 +838,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       repeat_split_participants: txData.repeat_split_participants,
     });
 
+    if (editingCapturedNativeId) {
+      await dismissCapturedNotification(editingCapturedNativeId);
+      setEditingCapturedNativeId(null);
+      setPendingSmsCount((c) => Math.max(0, c - 1));
+    }
     setAmountStr('0');
     setPrefilledNote(undefined);
     setDetailsModalVisible(false);
@@ -1989,6 +2026,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
                 Quick Register
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <TouchableOpacity
+                  onPress={() => setSmsImportModalVisible(true)}
+                  activeOpacity={0.75}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: M3Shape.full,
+                    backgroundColor: theme.primaryContainer,
+                  }}
+                >
+                  <MaterialCommunityIcons name="message-text-fast-outline" size={13} color={theme.onPrimaryContainer} />
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: theme.onPrimaryContainer }}>
+                    {pendingSmsCount > 0 ? `SMS (${pendingSmsCount})` : 'Paste SMS'}
+                  </Text>
+                </TouchableOpacity>
                 {hiddenPresetKeys.size > 0 && (
                   <TouchableOpacity onPress={restoreHiddenQuickPresets} activeOpacity={0.7}>
                     <Text style={{ fontSize: 11.5, fontWeight: '700', color: theme.primary }}>
@@ -3015,17 +3070,63 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         initialCategoryId={prefilledCategoryId}
         initialSubcategoryId={prefilledSubcategoryId}
         initialNote={prefilledNote}
+        initialDate={prefilledDate}
+        initialTime={prefilledTime}
+        initialTaxAmount={prefilledTaxAmount}
         wallets={wallets}
         categories={categories}
         theme={theme}
         baseCurrency={curr}
         onClose={() => {
           setPrefilledNote(undefined);
+          setPrefilledDate(undefined);
+          setPrefilledTime(undefined);
+          setPrefilledTaxAmount(0);
+          setEditingCapturedNativeId(null);
           setDetailsModalVisible(false);
         }}
         onSave={handleSaveTransactionDetails}
         onManageCategories={() => setCategoryModalVisible(true)}
         onAddSubcategory={addSubcategory}
+      />
+
+      {/* MNO / BANK SMS IMPORT MODAL */}
+      <SmsImportModal
+        visible={smsImportModalVisible}
+        wallets={wallets}
+        categories={categories}
+        theme={theme}
+        baseCurrency={curr}
+        onClose={() => setSmsImportModalVisible(false)}
+        onQuickLog={async (item: ParsedMnoTransaction) => {
+          await addTransaction({
+            wallet_id: item.suggestedWalletId || wallets[0]?.id || '',
+            category_id: item.suggestedCategoryId,
+            type: item.type,
+            amount: item.amount,
+            tax_amount: item.tax_amount,
+            currency: item.currency || curr,
+            date: item.date,
+            time: item.time,
+            is_paid: true,
+            note: item.note,
+          });
+        }}
+        onPendingCountChange={setPendingSmsCount}
+        onEditParsed={(item: ParsedMnoTransaction, nativeId?: string) => {
+          setSmsImportModalVisible(false);
+          setEditingCapturedNativeId(nativeId || null);
+          setActiveTxType(item.type);
+          setAmountStr(item.amount.toString());
+          setSelectedWalletId(item.suggestedWalletId || wallets[0]?.id || '');
+          setPrefilledCategoryId(item.suggestedCategoryId);
+          setPrefilledSubcategoryId(undefined);
+          setPrefilledNote(item.note);
+          setPrefilledDate(item.date);
+          setPrefilledTime(item.time);
+          setPrefilledTaxAmount(item.tax_amount);
+          setDetailsModalVisible(true);
+        }}
       />
 
       {/* NEW CUSTOM QUICK SHORTCUT MODAL */}

@@ -33,6 +33,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/withMnoNotificationListener",
       "expo-sqlite",
       "expo-sharing",
       "expo-notifications",
