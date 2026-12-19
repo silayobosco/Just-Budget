@@ -62,6 +62,9 @@ export interface UseTransactionFormParams {
   initialDebt?: DebtItem | null;
   initialDebtId?: string;
   initialIouPersonName?: string;
+  initialExpenseSource?: ExpensePaidBy;
+  initialOnBehalfOfPerson?: string;
+  initialSettleDebtIds?: string[];
   initialAmount: number;
   initialWalletId: string;
   initialToWalletId?: string;
@@ -99,6 +102,9 @@ export function useTransactionForm({
   initialDebt,
   initialDebtId,
   initialIouPersonName,
+  initialExpenseSource,
+  initialOnBehalfOfPerson,
+  initialSettleDebtIds,
   initialAmount,
   initialWalletId,
   initialToWalletId,
@@ -193,6 +199,7 @@ export function useTransactionForm({
 
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [expenseSource, setExpenseSource] = useState<ExpensePaidBy>('wallet');
+  const [onBehalfOfPerson, setOnBehalfOfPerson] = useState<string>('');
   const [splitIncludeMe, setSplitIncludeMe] = useState(true);
   const [splitPeople, setSplitPeople] = useState<{ name: string; customAmount?: string }[]>([]);
   const [splitPersonInput, setSplitPersonInput] = useState('');
@@ -316,12 +323,18 @@ export function useTransactionForm({
     setRepeatEndDate(initialRepeatEndDate || addLocalYears(formatLocalDate(new Date()), 1));
     setReminderEnabled(initialReminderEnabled !== undefined ? initialReminderEnabled : true);
     setSplitEnabled(false);
-    setExpenseSource('wallet');
+    setExpenseSource(initialExpenseSource || 'wallet');
+    setOnBehalfOfPerson(initialOnBehalfOfPerson || '');
     setSplitIncludeMe(true);
     setSplitPeople([]);
     setSplitPersonInput('');
-    setSettleIouEnabled(false);
-    setSelectedDebtIds([]);
+    if (initialSettleDebtIds && initialSettleDebtIds.length > 0) {
+      setSettleIouEnabled(true);
+      setSelectedDebtIds(initialSettleDebtIds);
+    } else {
+      setSettleIouEnabled(false);
+      setSelectedDebtIds([]);
+    }
     setIsIouMode(Boolean(initialIouMode || initialDebt));
     setIouAction(initialDebt ? initialDebt.type : initialIouAction || 'lent');
     setIouPersonName('');
@@ -797,6 +810,7 @@ export function useTransactionForm({
     const validationErr = validateForm(formKind, {
       parsedAmount: parsed,
       expenseSource,
+      onBehalfOfPerson,
       splitEnabled,
       splitPeopleCount: splitPeople.length,
       splitPersonInput,
@@ -1127,6 +1141,81 @@ export function useTransactionForm({
         return;
       }
 
+      // Expense On Behalf Of (Pass-Through Spending)
+      if (formKind === 'expense' && expenseSource === 'on_behalf_of') {
+        const cleanPerson = onBehalfOfPerson.trim();
+        const lowerPerson = cleanPerson.toLowerCase();
+        const existingNote = note.trim();
+        const taggedNote = existingNote
+          ? existingNote.toLowerCase().includes(lowerPerson)
+            ? existingNote
+            : `${existingNote} (On behalf of ${cleanPerson})`
+          : `On behalf of ${cleanPerson}`;
+        const fallbackCatId =
+          selectedCategoryId ||
+          (categories.some((c) => c.id === 'cat-loans-out') ? 'cat-loans-out' : undefined);
+
+        await onSave({
+          amount: parsed,
+          wallet_id: selectedWalletId,
+          category_id: fallbackCatId,
+          subcategory_id: selectedSubcategoryId || undefined,
+          type: 'expense',
+          currency,
+          date: dateStr,
+          time: timeStr,
+          is_paid: isPaid,
+          tax_amount: parsedTax > 0 ? parsedTax : 0,
+          note: taggedNote,
+          media_uri: mediaUri || undefined,
+        });
+
+        const originTxId =
+          isEditing && initialTransactionId
+            ? initialTransactionId
+            : getLastCreatedTransactionId() || undefined;
+
+        const matchingBorrowed = debts
+          .filter(
+            (d) =>
+              d.type === 'borrowed' &&
+              d.status !== 'settled' &&
+              d.person_name.trim().toLowerCase() === lowerPerson
+          )
+          .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+        let remainingToApply = parsed;
+        for (const d of matchingBorrowed) {
+          if (remainingToApply <= 0.009) break;
+          const dRem = Math.max(0, (d.amount || 0) - (d.paid_amount || 0));
+          const applyAmt = Math.min(remainingToApply, dRem);
+          if (applyAmt > 0.009) {
+            await recordDebtPayment(d.id, applyAmt, {
+              recordExcessAsCredit: false,
+              transactionId: originTxId,
+              disableSpillover: true,
+            });
+            remainingToApply = Math.max(0, Math.round((remainingToApply - applyAmt) * 100) / 100);
+          }
+        }
+
+        if (remainingToApply > 0.009) {
+          await addDebt({
+            type: 'lent',
+            person_name: cleanPerson,
+            amount: remainingToApply,
+            currency,
+            date: dateStr,
+            wallet_id: selectedWalletId,
+            origin_transaction_id: originTxId,
+            note: existingNote || `Bought on behalf of ${cleanPerson}`,
+          });
+        }
+
+        onClose();
+        return;
+      }
+
       // Expense with Paid by = They Paid Full or Wallet + Loan
       if (formKind === 'expense' && expenseSource !== 'wallet') {
         const fallbackName = splitPersonInput.trim();
@@ -1300,7 +1389,10 @@ export function useTransactionForm({
             : undefined,
         repeat_end_date: repeatEnabled && repeatEndType === 'on_date' ? repeatEndDate : undefined,
         reminder_enabled: repeatEnabled ? reminderEnabled : undefined,
-        repeat_paid_by: repeatEnabled && formKind === 'expense' ? expenseSource : undefined,
+        repeat_paid_by:
+          repeatEnabled && formKind === 'expense' && expenseSource !== 'on_behalf_of'
+            ? expenseSource
+            : undefined,
         repeat_split_participants:
           repeatEnabled && formKind === 'expense' && splitEnabled && splitSummary.resolved.length > 0
             ? JSON.stringify(splitSummary.resolved.filter((p) => p.share > 0))
@@ -1498,6 +1590,40 @@ export function useTransactionForm({
     setSplitEnabled,
     expenseSource,
     setExpenseSource,
+    onBehalfOfPerson,
+    setOnBehalfOfPerson,
+    peopleYouOwe: (() => {
+      const map = new Map<string, { name: string; totalOwe: number }>();
+      for (const d of openBorrowedDebts) {
+        const name = (d.person_name || '').trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        const rem = Math.max(0, (d.amount || 0) - (d.paid_amount || 0));
+        if (rem <= 0.009) continue;
+        const cur = map.get(key);
+        if (cur) {
+          cur.totalOwe = Math.round((cur.totalOwe + rem) * 100) / 100;
+        } else {
+          map.set(key, { name, totalOwe: Math.round(rem * 100) / 100 });
+        }
+      }
+      return Array.from(map.values()).sort((a, b) => b.totalOwe - a.totalOwe);
+    })(),
+    onBehalfOfSummary: (() => {
+      const clean = onBehalfOfPerson.trim().toLowerCase();
+      const parsed = parseCleanNumber(amountStr) || 0;
+      const totalYouOwe = clean
+        ? Math.round(
+            openBorrowedDebts
+              .filter((d) => d.person_name.trim().toLowerCase() === clean)
+              .reduce((s, d) => s + Math.max(0, (d.amount || 0) - (d.paid_amount || 0)), 0) * 100
+          ) / 100
+        : 0;
+      const offsetAmount = Math.min(parsed, totalYouOwe);
+      const newLentAmount = Math.max(0, Math.round((parsed - offsetAmount) * 100) / 100);
+      const remainingYouOwe = Math.max(0, Math.round((totalYouOwe - offsetAmount) * 100) / 100);
+      return { totalYouOwe, offsetAmount, newLentAmount, remainingYouOwe };
+    })(),
     splitIncludeMe,
     setSplitIncludeMe,
     splitPeople,

@@ -1,12 +1,13 @@
-import type { Category, TransactionType, Wallet } from '../types';
+import type { Category, DebtItem, Transaction, TransactionType, Wallet } from '../types';
 
 export type MnoProvider = 'Selcom' | 'HaloPesa' | 'Mixx by Yas' | 'CRDB' | 'Mobile Money';
 
 export interface ParsedMnoTransaction {
   id: string;
   provider: MnoProvider;
-  type: TransactionType; // 'income' | 'expense'
-  amount: number; // total amount (includes fee for outgoing transfers/payments when fee is charged on top)
+  toProvider?: MnoProvider;
+  type: TransactionType; // 'income' | 'expense' | 'transfer'
+  amount: number; // total amount (or principal for transfers)
   tax_amount: number; // fee / Ada
   currency: string;
   date: string; // YYYY-MM-DD
@@ -14,10 +15,21 @@ export interface ParsedMnoTransaction {
   counterparty?: string;
   note: string;
   ref?: string;
+  toRef?: string;
   updatedBalance?: number;
+  toUpdatedBalance?: number;
   suggestedWalletId?: string;
+  suggestedToWalletId?: string;
   suggestedCategoryId?: string;
+  pairedIds?: string[];
   rawText: string;
+}
+
+export interface MnoContactMatch {
+  personName: string;
+  owedToMe: number;
+  iOwe: number;
+  openDebts: DebtItem[];
 }
 
 const parseAmount = (raw?: string): number => {
@@ -140,6 +152,19 @@ const suggestCategory = (
  * Supports Selcom, HaloPesa, Mixx by Yas, and CRDB (English & Swahili).
  */
 export const parseSingleMnoSms = (
+  rawText: string,
+  wallets: Wallet[] = [],
+  categories: Category[] = []
+): ParsedMnoTransaction | null => {
+  const parsed = parseSingleMnoSmsCore(rawText, wallets, categories);
+  if (!parsed) return null;
+  if (parsed.ref && !parsed.note.toLowerCase().includes(parsed.ref.toLowerCase())) {
+    return { ...parsed, note: `${parsed.note} • Ref: ${parsed.ref}` };
+  }
+  return parsed;
+};
+
+const parseSingleMnoSmsCore = (
   rawText: string,
   wallets: Wallet[] = [],
   categories: Category[] = []
@@ -518,5 +543,185 @@ export const parseMnoMessages = (
     results.push(parsed);
   }
 
-  return results;
+  return pairSelfTransfers(results);
+};
+
+const timeToMinutes = (t?: string): number | null => {
+  if (!t) return null;
+  const m = t.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+};
+
+/**
+ * Pairs matching outgoing (expense) + incoming (income) MNO/bank messages across
+ * different providers/wallets within 5 minutes into a single Transfer transaction.
+ */
+export const pairSelfTransfers = (items: ParsedMnoTransaction[]): ParsedMnoTransaction[] => {
+  if (items.length < 2) return items;
+  const used = new Set<number>();
+  const paired: ParsedMnoTransaction[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    if (used.has(i)) continue;
+    const a = items[i];
+    let matchedIdx = -1;
+
+    if (a.type === 'expense' || a.type === 'income') {
+      for (let j = i + 1; j < items.length; j++) {
+        if (used.has(j)) continue;
+        const b = items[j];
+        if (b.type === a.type || b.type === 'transfer') continue;
+
+        const outTx = a.type === 'expense' ? a : b;
+        const inTx = a.type === 'income' ? a : b;
+
+        // Must be different providers (or different matched wallets)
+        const diffProvider = outTx.provider !== inTx.provider;
+        const diffWallet =
+          Boolean(outTx.suggestedWalletId && inTx.suggestedWalletId) &&
+          outTx.suggestedWalletId !== inTx.suggestedWalletId;
+        if (!diffProvider && !diffWallet) continue;
+
+        // Must be same date and within 5 minutes
+        if (outTx.date !== inTx.date) continue;
+        const outMin = timeToMinutes(outTx.time);
+        const inMin = timeToMinutes(inTx.time);
+        if (outMin !== null && inMin !== null && Math.abs(outMin - inMin) > 5) continue;
+
+        // Principal amount must match within 1 TZS
+        const outPrincipal = Math.round((outTx.amount - (outTx.tax_amount || 0)) * 100) / 100;
+        const principalMatch =
+          Math.abs(outPrincipal - inTx.amount) <= 1 || Math.abs(outTx.amount - inTx.amount) <= 1;
+        if (!principalMatch) continue;
+
+        matchedIdx = j;
+        break;
+      }
+    }
+
+    if (matchedIdx !== -1) {
+      used.add(i);
+      used.add(matchedIdx);
+      const b = items[matchedIdx];
+      const outTx = a.type === 'expense' ? a : b;
+      const inTx = a.type === 'income' ? a : b;
+      const refSuffix = outTx.ref ? ` • Ref: ${outTx.ref}` : inTx.ref ? ` • Ref: ${inTx.ref}` : '';
+
+      paired.push({
+        id: `transfer-${outTx.id}-${inTx.id}`,
+        provider: outTx.provider,
+        toProvider: inTx.provider,
+        type: 'transfer',
+        amount: inTx.amount,
+        tax_amount: outTx.tax_amount || 0,
+        currency: outTx.currency || inTx.currency || 'TZS',
+        date: outTx.date,
+        time: outTx.time || inTx.time,
+        counterparty: `${outTx.provider} → ${inTx.provider}`,
+        note: `Transfer ${outTx.provider} → ${inTx.provider}${refSuffix}`,
+        ref: outTx.ref || inTx.ref,
+        toRef: outTx.ref && inTx.ref && outTx.ref !== inTx.ref ? inTx.ref : undefined,
+        updatedBalance: outTx.updatedBalance,
+        toUpdatedBalance: inTx.updatedBalance,
+        suggestedWalletId: outTx.suggestedWalletId,
+        suggestedToWalletId: inTx.suggestedWalletId,
+        pairedIds: [outTx.id, inTx.id],
+        rawText: `${outTx.rawText}\n---\n${inTx.rawText}`,
+      });
+    } else {
+      used.add(i);
+      paired.push(a);
+    }
+  }
+
+  return paired;
+};
+
+/**
+ * Checks whether a parsed MNO transaction has already been logged in the DB
+ * by matching its reference code (in transaction notes) or exact date/time/amount/wallet.
+ */
+export const isMnoAlreadyLogged = (
+  item: ParsedMnoTransaction,
+  transactions: Transaction[]
+): boolean => {
+  const refs = [item.ref, item.toRef]
+    .filter((r): r is string => Boolean(r && r.trim().length >= 6))
+    .map((r) => r.trim().toLowerCase());
+
+  for (const tx of transactions) {
+    const txNote = (tx.note || '').toLowerCase();
+    if (refs.length > 0 && txNote) {
+      for (const r of refs) {
+        if (txNote.includes(r)) return true;
+      }
+    }
+    if (tx.date === item.date && Math.abs((tx.amount || 0) - item.amount) < 0.01) {
+      const sameType = tx.type === item.type;
+      const sameWallet = !item.suggestedWalletId || tx.wallet_id === item.suggestedWalletId;
+      const sameTime = Boolean(item.time && tx.time && tx.time.slice(0, 5) === item.time.slice(0, 5));
+      if (sameType && sameWallet && sameTime) return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Matches a parsed MNO transaction's counterparty against known contacts from debts/loans.
+ */
+export const matchMnoContact = (
+  item: ParsedMnoTransaction,
+  debts: DebtItem[]
+): MnoContactMatch | null => {
+  if (item.type === 'transfer') return null;
+  const hay = `${item.counterparty || ''} ${item.note || ''}`.toLowerCase();
+  if (!hay.trim() || debts.length === 0) return null;
+
+  // Group debts by normalized person name
+  const byPerson = new Map<string, { displayName: string; openDebts: DebtItem[]; owedToMe: number; iOwe: number }>();
+  for (const d of debts) {
+    const rawName = (d.person_name || '').trim();
+    if (rawName.length < 3) continue;
+    const key = rawName.toLowerCase();
+    const entry = byPerson.get(key) || { displayName: rawName, openDebts: [], owedToMe: 0, iOwe: 0 };
+    if (d.status !== 'settled') {
+      const rem = Math.max(0, (d.amount || 0) - (d.paid_amount || 0));
+      if (rem > 0.009) {
+        entry.openDebts.push(d);
+        if (d.type === 'lent') entry.owedToMe += rem;
+        else entry.iOwe += rem;
+      }
+    }
+    byPerson.set(key, entry);
+  }
+
+  let best: MnoContactMatch | null = null;
+  let bestScore = 0;
+
+  for (const [key, info] of byPerson.entries()) {
+    // Match full name or significant name tokens (len >= 3) on word boundaries
+    const tokens = key.split(/\s+/).filter((t) => t.length >= 3);
+    let score = 0;
+    if (hay.includes(key)) {
+      score += 10 + key.length;
+    } else {
+      for (const tok of tokens) {
+        const re = new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        if (re.test(hay)) score += 5 + tok.length;
+      }
+    }
+    if (score > 0 && info.openDebts.length > 0) score += 4;
+    if (score > bestScore) {
+      bestScore = score;
+      best = {
+        personName: info.displayName,
+        owedToMe: Math.round(info.owedToMe * 100) / 100,
+        iOwe: Math.round(info.iOwe * 100) / 100,
+        openDebts: info.openDebts,
+      };
+    }
+  }
+
+  return best;
 };

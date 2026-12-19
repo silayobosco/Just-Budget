@@ -17,17 +17,30 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { M3Elevation, M3Shape } from '../theme';
 import { Category, Wallet } from '../types';
 import { formatCurrency } from '../utils/format';
-import { ParsedMnoTransaction, parseMnoMessages } from '../services/mnoParser';
+import { useBudget } from '../context/BudgetContext';
+import {
+  ParsedMnoTransaction,
+  isMnoAlreadyLogged,
+  matchMnoContact,
+  parseMnoMessages,
+} from '../services/mnoParser';
 import {
   CapturedMnoItem,
   clearAllCapturedNotifications,
-  dismissCapturedNotification,
+  dismissCapturedNotifications,
   getCapturedMnoTransactions,
   isNativeNotificationCaptureAvailable,
   isNotificationAccessGranted,
   openNotificationAccessSettings,
   subscribeToMnoNotifications,
 } from '../services/mnoNotifications';
+
+export interface SmsEditOptions {
+  nativeIds?: string[];
+  presetAction?: 'settle_loan' | 'on_behalf_of';
+  matchedPersonName?: string;
+  matchedDebtIds?: string[];
+}
 
 interface SmsImportModalProps {
   visible: boolean;
@@ -37,7 +50,7 @@ interface SmsImportModalProps {
   baseCurrency: string;
   onClose: () => void;
   onQuickLog: (tx: ParsedMnoTransaction) => Promise<void>;
-  onEditParsed: (tx: ParsedMnoTransaction, nativeId?: string) => void;
+  onEditParsed: (tx: ParsedMnoTransaction, options?: SmsEditOptions) => void;
   onPendingCountChange?: (count: number) => void;
 }
 
@@ -52,6 +65,7 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
   onEditParsed,
   onPendingCountChange,
 }) => {
+  const { transactions, debts, updateWallet } = useBudget();
   const insets = useSafeAreaInsets();
   const topInset = Math.max(
     insets.top,
@@ -62,6 +76,14 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
   const [rawText, setRawText] = useState('');
   const [loggedIds, setLoggedIds] = useState<Set<string>>(new Set());
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [syncingWalletId, setSyncingWalletId] = useState<string | null>(null);
+  const [balanceSyncBanner, setBalanceSyncBanner] = useState<{
+    walletId: string;
+    walletName: string;
+    appBalance: number;
+    smsBalance: number;
+    currency: string;
+  } | null>(null);
   const [hasNotifAccess, setHasNotifAccess] = useState<boolean>(false);
   const [capturedItems, setCapturedItems] = useState<CapturedMnoItem[]>([]);
   const nativeSupported = isNativeNotificationCaptureAvailable();
@@ -83,8 +105,8 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
   useEffect(() => {
     if (!visible) return;
     setLoggedIds(new Set());
+    setBalanceSyncBanner(null);
     refreshCapturedQueue();
-    // Auto-read clipboard on open if it contains recognizable MNO/bank SMS
     Clipboard.getStringAsync()
       .then((clip) => {
         if (!clip || !clip.trim()) return;
@@ -123,12 +145,44 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
     }
   };
 
-  const handleLog = async (item: ParsedMnoTransaction, nativeId?: string) => {
+  const handleSyncWalletBalance = async (walletId: string, targetBalance: number) => {
+    const w = wallets.find((x) => x.id === walletId);
+    if (!w) return;
+    setSyncingWalletId(walletId);
+    try {
+      await updateWallet({ ...w, current_balance: targetBalance });
+      setBalanceSyncBanner((prev) => (prev?.walletId === walletId ? null : prev));
+    } finally {
+      setSyncingWalletId(null);
+    }
+  };
+
+  const handleLog = async (item: ParsedMnoTransaction, nativeIds?: string[]) => {
     setBusyId(item.id);
     try {
+      const wallet = wallets.find((w) => w.id === item.suggestedWalletId);
+      const prevBal = wallet?.current_balance ?? 0;
+      const expectedAfter =
+        item.type === 'income'
+          ? prevBal + item.amount
+          : item.type === 'transfer'
+            ? prevBal - item.amount - (item.tax_amount || 0)
+            : prevBal - item.amount;
+
       await onQuickLog(item);
-      if (nativeId) {
-        await dismissCapturedNotification(nativeId);
+
+      if (wallet && item.updatedBalance !== undefined && Math.abs(expectedAfter - item.updatedBalance) >= 1) {
+        setBalanceSyncBanner({
+          walletId: wallet.id,
+          walletName: wallet.name,
+          appBalance: Math.round(expectedAfter * 100) / 100,
+          smsBalance: item.updatedBalance,
+          currency: item.currency || wallet.currency || baseCurrency,
+        });
+      }
+
+      if (nativeIds && nativeIds.length > 0) {
+        await dismissCapturedNotifications(nativeIds);
         await refreshCapturedQueue();
       } else {
         setLoggedIds((prev) => {
@@ -140,6 +194,333 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
     } finally {
       setBusyId(null);
     }
+  };
+
+  const renderParsedCard = (
+    item: ParsedMnoTransaction,
+    opts: { key: string; nativeIds?: string[]; isCaptured?: boolean }
+  ) => {
+    const isTransfer = item.type === 'transfer';
+    const isExp = item.type === 'expense';
+    const wallet = wallets.find((w) => w.id === item.suggestedWalletId);
+    const toWallet = item.suggestedToWalletId
+      ? wallets.find((w) => w.id === item.suggestedToWalletId)
+      : undefined;
+    const cat = categories.find((c) => c.id === item.suggestedCategoryId);
+    const alreadyInDb = isMnoAlreadyLogged(item, transactions);
+    const isLogged = loggedIds.has(item.id);
+    const isBusy = busyId === item.id;
+    const contactMatch = matchMnoContact(item, debts);
+    const curr = item.currency || baseCurrency;
+
+    const showInlineBalanceDrift =
+      Boolean(wallet) &&
+      item.updatedBalance !== undefined &&
+      (alreadyInDb || isLogged) &&
+      Math.abs((wallet?.current_balance ?? 0) - item.updatedBalance) >= 1;
+
+    const amountColor = isTransfer ? theme.primary : isExp ? theme.error : theme.success;
+    const amountPrefix = isTransfer ? '⇄ ' : isExp ? '-' : '+';
+
+    return (
+      <View
+        key={opts.key}
+        style={[
+          styles.resultCard,
+          {
+            backgroundColor: theme.cardBg,
+            borderColor:
+              isLogged || alreadyInDb
+                ? theme.success + '88'
+                : isTransfer
+                  ? theme.primary + '88'
+                  : opts.isCaptured
+                    ? theme.primary + '66'
+                    : theme.divider,
+            opacity: alreadyInDb && !isLogged ? 0.88 : 1,
+          },
+          M3Elevation.level1,
+        ]}
+      >
+        {/* Top Row: Provider badge, date/time, amount, dismiss */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, flexWrap: 'wrap' }}>
+            <View
+              style={[
+                styles.providerBadge,
+                { backgroundColor: isTransfer ? theme.secondaryContainer || theme.primaryContainer : theme.primaryContainer },
+              ]}
+            >
+              <Text style={{ fontSize: 10.5, fontWeight: '800', color: theme.onPrimaryContainer }}>
+                {isTransfer ? `${item.provider} → ${item.toProvider || ''}` : item.provider}
+              </Text>
+            </View>
+            {isTransfer && (
+              <View style={[styles.providerBadge, { backgroundColor: theme.primary }]}>
+                <Text style={{ fontSize: 10, fontWeight: '800', color: theme.onPrimary }}>
+                  TRANSFER
+                </Text>
+              </View>
+            )}
+            {(alreadyInDb || isLogged) && (
+              <View style={[styles.providerBadge, { backgroundColor: theme.successContainer }]}>
+                <Text style={{ fontSize: 10, fontWeight: '800', color: theme.onSuccessContainer }}>
+                  Already Logged
+                </Text>
+              </View>
+            )}
+            <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.onSurfaceVariant }} numberOfLines={1}>
+              {item.date}{item.time ? ` • ${item.time}` : ''}
+            </Text>
+          </View>
+          <Text style={{ fontSize: 15, fontWeight: '800', color: amountColor }}>
+            {amountPrefix}{formatCurrency(item.amount, curr)}
+          </Text>
+          {opts.isCaptured && opts.nativeIds && (
+            <TouchableOpacity
+              onPress={async () => {
+                await dismissCapturedNotifications(opts.nativeIds!);
+                await refreshCapturedQueue();
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Dismiss notification"
+            >
+              <MaterialCommunityIcons name="close" size={16} color={theme.onSurfaceVariant} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <Text style={{ fontSize: 13, fontWeight: '700', color: theme.onSurface }} numberOfLines={2}>
+          {item.note}
+        </Text>
+
+        {/* Metadata Chips */}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {isTransfer ? (
+            <View style={[styles.metaChip, { backgroundColor: theme.pillBg }]}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurface }}>
+                {wallet?.name || item.provider} → {toWallet?.name || item.toProvider}
+              </Text>
+            </View>
+          ) : (
+            wallet && (
+              <View style={[styles.metaChip, { backgroundColor: theme.pillBg }]}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurface }}>
+                  Wallet: {wallet.name}
+                </Text>
+              </View>
+            )
+          )}
+          {!isTransfer && cat && (
+            <View style={[styles.metaChip, { backgroundColor: theme.pillBg }]}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurface }}>
+                Category: {cat.name}
+              </Text>
+            </View>
+          )}
+          {item.tax_amount > 0 && (
+            <View style={[styles.metaChip, { backgroundColor: theme.errorContainer }]}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onErrorContainer }}>
+                Fee: {formatCurrency(item.tax_amount, curr)}
+              </Text>
+            </View>
+          )}
+          {item.updatedBalance !== undefined && (
+            <View style={[styles.metaChip, { backgroundColor: theme.pillBg }]}>
+              <Text style={{ fontSize: 11, fontWeight: '600', color: theme.onSurfaceVariant }}>
+                SMS Bal: {formatCurrency(item.updatedBalance, curr)}
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* Contact / Open Loan Match Chip */}
+        {contactMatch && (contactMatch.owedToMe > 0 || contactMatch.iOwe > 0) && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              paddingHorizontal: 10,
+              paddingVertical: 7,
+              borderRadius: M3Shape.small,
+              backgroundColor: theme.primaryContainer + 'AA',
+            }}
+          >
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <MaterialCommunityIcons name="account-cash-outline" size={15} color={theme.onPrimaryContainer} />
+              <Text style={{ flex: 1, fontSize: 11.5, fontWeight: '700', color: theme.onPrimaryContainer }}>
+                Matches {contactMatch.personName}
+                {item.type === 'income' && contactMatch.owedToMe > 0
+                  ? ` • Owes you ${formatCurrency(contactMatch.owedToMe, curr)}`
+                  : item.type === 'expense' && contactMatch.iOwe > 0
+                    ? ` • You owe ${formatCurrency(contactMatch.iOwe, curr)}`
+                    : contactMatch.owedToMe > 0
+                      ? ` • Owes you ${formatCurrency(contactMatch.owedToMe, curr)}`
+                      : ` • You owe ${formatCurrency(contactMatch.iOwe, curr)}`}
+              </Text>
+            </View>
+            {item.type === 'income' && contactMatch.owedToMe > 0 && (
+              <TouchableOpacity
+                onPress={() =>
+                  onEditParsed(item, {
+                    nativeIds: opts.nativeIds,
+                    presetAction: 'settle_loan',
+                    matchedPersonName: contactMatch.personName,
+                    matchedDebtIds: contactMatch.openDebts
+                      .filter((d) => d.type === 'lent')
+                      .map((d) => d.id),
+                  })
+                }
+                style={{
+                  paddingHorizontal: 9,
+                  paddingVertical: 4,
+                  borderRadius: M3Shape.full,
+                  backgroundColor: theme.surface,
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
+                  Settle Loan
+                </Text>
+              </TouchableOpacity>
+            )}
+            {item.type === 'expense' && contactMatch.iOwe > 0 && (
+              <TouchableOpacity
+                onPress={() =>
+                  onEditParsed(item, {
+                    nativeIds: opts.nativeIds,
+                    presetAction: 'on_behalf_of',
+                    matchedPersonName: contactMatch.personName,
+                  })
+                }
+                style={{
+                  paddingHorizontal: 9,
+                  paddingVertical: 4,
+                  borderRadius: M3Shape.full,
+                  backgroundColor: theme.surface,
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '800', color: theme.primary }}>
+                  On Behalf Of
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {/* Inline Wallet Balance Sync */}
+        {showInlineBalanceDrift && wallet && item.updatedBalance !== undefined && (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              paddingHorizontal: 10,
+              paddingVertical: 7,
+              borderRadius: M3Shape.small,
+              backgroundColor: '#FEF3C7',
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#92400E' }}>
+                {wallet.name} balance differs from SMS
+              </Text>
+              <Text style={{ fontSize: 10.5, color: '#92400E' }}>
+                App: {formatCurrency(wallet.current_balance, curr)} • SMS: {formatCurrency(item.updatedBalance, curr)}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => handleSyncWalletBalance(wallet.id, item.updatedBalance!)}
+              disabled={syncingWalletId === wallet.id}
+              style={{
+                paddingHorizontal: 9,
+                paddingVertical: 5,
+                borderRadius: M3Shape.full,
+                backgroundColor: '#92400E',
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#FFF' }}>
+                {syncingWalletId === wallet.id ? 'Syncing...' : 'Sync'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Action Buttons */}
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 2 }}>
+          <TouchableOpacity
+            style={[
+              styles.cardBtn,
+              {
+                flex: 1,
+                backgroundColor: theme.pillBg,
+                borderWidth: 1,
+                borderColor: theme.divider,
+              },
+            ]}
+            onPress={() => onEditParsed(item, { nativeIds: opts.nativeIds })}
+            disabled={isBusy}
+          >
+            <MaterialCommunityIcons name="pencil-outline" size={14} color={theme.onSurface} />
+            <Text style={{ fontSize: 12, fontWeight: '700', color: theme.onSurface }}>
+              {isTransfer ? 'Edit Transfer' : 'Edit & Categorize'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.cardBtn,
+              {
+                flex: 1,
+                backgroundColor: isLogged
+                  ? theme.successContainer
+                  : alreadyInDb
+                    ? theme.pillBg
+                    : theme.primary,
+                borderWidth: alreadyInDb && !isLogged ? 1 : 0,
+                borderColor: theme.divider,
+              },
+            ]}
+            onPress={() => !isLogged && handleLog(item, opts.nativeIds)}
+            disabled={isLogged || isBusy}
+          >
+            <MaterialCommunityIcons
+              name={isLogged ? 'check-circle' : isTransfer ? 'swap-horizontal' : 'check'}
+              size={14}
+              color={
+                isLogged
+                  ? theme.onSuccessContainer
+                  : alreadyInDb
+                    ? theme.onSurface
+                    : theme.onPrimary
+              }
+            />
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: '800',
+                color: isLogged
+                  ? theme.onSuccessContainer
+                  : alreadyInDb
+                    ? theme.onSurface
+                    : theme.onPrimary,
+              }}
+            >
+              {isLogged
+                ? 'Logged'
+                : isBusy
+                  ? 'Saving...'
+                  : alreadyInDb
+                    ? 'Log Again'
+                    : isTransfer
+                      ? '1-Tap Transfer'
+                      : '1-Tap Log'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
   };
 
   return (
@@ -172,6 +553,54 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
         </View>
 
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+          {/* Post-Log Wallet Balance Drift Banner */}
+          {balanceSyncBanner && (
+            <View
+              style={[
+                styles.inputCard,
+                {
+                  backgroundColor: '#FEF3C7',
+                  borderColor: '#D97706',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                },
+              ]}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#92400E' }}>
+                  Sync {balanceSyncBanner.walletName} Balance?
+                </Text>
+                <Text style={{ fontSize: 11, color: '#92400E' }}>
+                  App: {formatCurrency(balanceSyncBanner.appBalance, balanceSyncBanner.currency)} • SMS:{' '}
+                  {formatCurrency(balanceSyncBanner.smsBalance, balanceSyncBanner.currency)}
+                </Text>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TouchableOpacity
+                  onPress={() =>
+                    handleSyncWalletBalance(balanceSyncBanner.walletId, balanceSyncBanner.smsBalance)
+                  }
+                  disabled={syncingWalletId === balanceSyncBanner.walletId}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 6,
+                    borderRadius: M3Shape.full,
+                    backgroundColor: '#92400E',
+                  }}
+                >
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#FFF' }}>
+                    {syncingWalletId === balanceSyncBanner.walletId ? 'Syncing...' : 'Sync'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setBalanceSyncBanner(null)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <MaterialCommunityIcons name="close" size={16} color="#92400E" />
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
           {/* Android Auto-Capture Notification Access Banner */}
           {nativeSupported && (
             <View
@@ -249,108 +678,13 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
                 </TouchableOpacity>
               </View>
 
-              {capturedItems.map(({ nativeId, parsed: item }) => {
-                const isExp = item.type === 'expense';
-                const wallet = wallets.find((w) => w.id === item.suggestedWalletId);
-                const cat = categories.find((c) => c.id === item.suggestedCategoryId);
-                const isBusy = busyId === item.id;
-
-                return (
-                  <View
-                    key={nativeId}
-                    style={[
-                      styles.resultCard,
-                      { backgroundColor: theme.cardBg, borderColor: theme.primary + '66' },
-                      M3Elevation.level1,
-                    ]}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                        <View style={[styles.providerBadge, { backgroundColor: theme.primaryContainer }]}>
-                          <Text style={{ fontSize: 10.5, fontWeight: '800', color: theme.onPrimaryContainer }}>
-                            {item.provider}
-                          </Text>
-                        </View>
-                        <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.onSurfaceVariant }} numberOfLines={1}>
-                          {item.date}{item.time ? ` • ${item.time}` : ''}
-                        </Text>
-                      </View>
-                      <Text style={{ fontSize: 15, fontWeight: '800', color: isExp ? theme.error : theme.success }}>
-                        {isExp ? '-' : '+'}{formatCurrency(item.amount, item.currency || baseCurrency)}
-                      </Text>
-                      <TouchableOpacity
-                        onPress={async () => {
-                          await dismissCapturedNotification(nativeId);
-                          await refreshCapturedQueue();
-                        }}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        accessibilityLabel="Dismiss notification"
-                      >
-                        <MaterialCommunityIcons name="close" size={16} color={theme.onSurfaceVariant} />
-                      </TouchableOpacity>
-                    </View>
-
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.onSurface }} numberOfLines={2}>
-                      {item.note}
-                    </Text>
-
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                      {wallet && (
-                        <View style={[styles.metaChip, { backgroundColor: theme.pillBg }]}>
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurface }}>
-                            Wallet: {wallet.name}
-                          </Text>
-                        </View>
-                      )}
-                      {cat && (
-                        <View style={[styles.metaChip, { backgroundColor: theme.pillBg }]}>
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurface }}>
-                            Category: {cat.name}
-                          </Text>
-                        </View>
-                      )}
-                      {item.tax_amount > 0 && (
-                        <View style={[styles.metaChip, { backgroundColor: theme.errorContainer }]}>
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onErrorContainer }}>
-                            Fee: {formatCurrency(item.tax_amount, item.currency || baseCurrency)}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                      <TouchableOpacity
-                        style={[
-                          styles.cardBtn,
-                          {
-                            flex: 1,
-                            backgroundColor: theme.pillBg,
-                            borderWidth: 1,
-                            borderColor: theme.divider,
-                          },
-                        ]}
-                        onPress={() => onEditParsed(item, nativeId)}
-                        disabled={isBusy}
-                      >
-                        <MaterialCommunityIcons name="pencil-outline" size={14} color={theme.onSurface} />
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: theme.onSurface }}>
-                          Edit & Categorize
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.cardBtn, { flex: 1, backgroundColor: theme.primary }]}
-                        onPress={() => handleLog(item, nativeId)}
-                        disabled={isBusy}
-                      >
-                        <MaterialCommunityIcons name="check" size={14} color={theme.onPrimary} />
-                        <Text style={{ fontSize: 12, fontWeight: '800', color: theme.onPrimary }}>
-                          {isBusy ? 'Saving...' : '1-Tap Log'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                );
-              })}
+              {capturedItems.map(({ nativeId, pairedNativeIds, parsed: item }) =>
+                renderParsedCard(item, {
+                  key: nativeId,
+                  nativeIds: pairedNativeIds && pairedNativeIds.length > 0 ? pairedNativeIds : [nativeId],
+                  isCaptured: true,
+                })
+              )}
             </View>
           )}
 
@@ -401,118 +735,7 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
                 </Text>
               </View>
             ) : (
-              parsedList.map((item) => {
-                const isExp = item.type === 'expense';
-                const wallet = wallets.find((w) => w.id === item.suggestedWalletId);
-                const cat = categories.find((c) => c.id === item.suggestedCategoryId);
-                const isLogged = loggedIds.has(item.id);
-                const isBusy = busyId === item.id;
-
-                return (
-                  <View
-                    key={item.id}
-                    style={[
-                      styles.resultCard,
-                      {
-                        backgroundColor: theme.cardBg,
-                        borderColor: isLogged ? theme.success : theme.divider,
-                      },
-                      M3Elevation.level1,
-                    ]}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                        <View style={[styles.providerBadge, { backgroundColor: theme.primaryContainer }]}>
-                          <Text style={{ fontSize: 10.5, fontWeight: '800', color: theme.onPrimaryContainer }}>
-                            {item.provider}
-                          </Text>
-                        </View>
-                        <Text style={{ fontSize: 11.5, fontWeight: '600', color: theme.onSurfaceVariant }} numberOfLines={1}>
-                          {item.date}{item.time ? ` • ${item.time}` : ''}
-                        </Text>
-                      </View>
-                      <Text style={{ fontSize: 15, fontWeight: '800', color: isExp ? theme.error : theme.success }}>
-                        {isExp ? '-' : '+'}{formatCurrency(item.amount, item.currency || baseCurrency)}
-                      </Text>
-                    </View>
-
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: theme.onSurface }} numberOfLines={2}>
-                      {item.note}
-                    </Text>
-
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                      {wallet && (
-                        <View style={[styles.metaChip, { backgroundColor: theme.pillBg }]}>
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurface }}>
-                            Wallet: {wallet.name}
-                          </Text>
-                        </View>
-                      )}
-                      {cat && (
-                        <View style={[styles.metaChip, { backgroundColor: theme.pillBg }]}>
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurface }}>
-                            Category: {cat.name}
-                          </Text>
-                        </View>
-                      )}
-                      {item.tax_amount > 0 && (
-                        <View style={[styles.metaChip, { backgroundColor: theme.errorContainer }]}>
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onErrorContainer }}>
-                            Fee: {formatCurrency(item.tax_amount, item.currency || baseCurrency)}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                      <TouchableOpacity
-                        style={[
-                          styles.cardBtn,
-                          {
-                            flex: 1,
-                            backgroundColor: theme.pillBg,
-                            borderWidth: 1,
-                            borderColor: theme.divider,
-                          },
-                        ]}
-                        onPress={() => onEditParsed(item)}
-                        disabled={isBusy}
-                      >
-                        <MaterialCommunityIcons name="pencil-outline" size={14} color={theme.onSurface} />
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: theme.onSurface }}>
-                          Edit & Categorize
-                        </Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[
-                          styles.cardBtn,
-                          {
-                            flex: 1,
-                            backgroundColor: isLogged ? theme.successContainer : theme.primary,
-                          },
-                        ]}
-                        onPress={() => !isLogged && handleLog(item)}
-                        disabled={isLogged || isBusy}
-                      >
-                        <MaterialCommunityIcons
-                          name={isLogged ? 'check-circle' : 'check'}
-                          size={14}
-                          color={isLogged ? theme.onSuccessContainer : theme.onPrimary}
-                        />
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            fontWeight: '800',
-                            color: isLogged ? theme.onSuccessContainer : theme.onPrimary,
-                          }}
-                        >
-                          {isLogged ? 'Logged' : isBusy ? 'Saving...' : '1-Tap Log'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                );
-              })
+              parsedList.map((item) => renderParsedCard(item, { key: item.id }))
             )}
           </View>
         </ScrollView>

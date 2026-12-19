@@ -30,7 +30,7 @@ import { M3Elevation } from '../theme';
 import { AnalogClockModal } from './AnalogClockModal';
 import { CalendarPickerModal } from './CalendarPickerModal';
 import { CategoryManagerModal } from './CategoryManagerModal';
-import { FORM_FIELDS, FormSlotKey, IouAction } from './transaction/formConfig';
+import { ExpensePaidBy, FORM_FIELDS, FormSlotKey, IouAction } from './transaction/formConfig';
 import { transactionFormStyles as styles } from './transaction/styles';
 import {
   SaveTransactionPayload,
@@ -51,6 +51,9 @@ interface TransactionDetailsModalProps {
   initialDebt?: DebtItem | null;
   initialDebtId?: string;
   initialIouPersonName?: string;
+  initialExpenseSource?: ExpensePaidBy;
+  initialOnBehalfOfPerson?: string;
+  initialSettleDebtIds?: string[];
   initialAmount: number;
   initialWalletId: string;
   initialToWalletId?: string;
@@ -92,6 +95,9 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
   initialDebt,
   initialDebtId,
   initialIouPersonName,
+  initialExpenseSource,
+  initialOnBehalfOfPerson,
+  initialSettleDebtIds,
   initialAmount,
   initialWalletId,
   initialToWalletId,
@@ -199,6 +205,9 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
     initialDebt,
     initialDebtId,
     initialIouPersonName,
+    initialExpenseSource,
+    initialOnBehalfOfPerson,
+    initialSettleDebtIds,
     initialAmount,
     initialWalletId,
     initialToWalletId,

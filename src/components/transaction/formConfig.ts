@@ -2,7 +2,7 @@ export type FormKind = 'expense' | 'income' | 'transfer' | 'loan';
 
 export type FormSlotKey = 'amount' | 'fee' | 'who' | 'wallet' | 'what' | 'when' | 'splitSettle' | 'more';
 
-export type ExpensePaidBy = 'wallet' | 'borrowed_full' | 'borrowed_partial';
+export type ExpensePaidBy = 'wallet' | 'borrowed_full' | 'borrowed_partial' | 'on_behalf_of';
 
 export type IouAction = 'lent' | 'borrowed' | 'settle';
 
@@ -22,6 +22,7 @@ export const FORM_FIELDS: Record<FormKind, readonly FormSlotKey[]> = {
 export interface ValidationContext {
   parsedAmount: number;
   expenseSource: ExpensePaidBy;
+  onBehalfOfPerson: string;
   splitEnabled: boolean;
   splitPeopleCount: number;
   splitPersonInput: string;
@@ -87,6 +88,16 @@ export const FORM_VALIDATION: Record<FormKind, readonly ValidationRule[]> = {
       return null;
     },
     (ctx) => {
+      if (ctx.expenseSource === 'on_behalf_of') {
+        if (!ctx.onBehalfOfPerson.trim()) {
+          return {
+            title: 'Select Person',
+            message: 'Enter or select who you are buying this on behalf of.',
+            focusSheet: 'iou',
+          };
+        }
+        return null;
+      }
       if (ctx.expenseSource !== 'wallet') {
         if (ctx.splitPeopleCount === 0 && !ctx.splitPersonInput.trim()) {
           return {
@@ -129,7 +140,7 @@ export const FORM_VALIDATION: Record<FormKind, readonly ValidationRule[]> = {
       return null;
     },
     (ctx) => {
-      if (!ctx.selectedCategoryId) {
+      if (ctx.expenseSource !== 'on_behalf_of' && !ctx.selectedCategoryId) {
         return {
           title: 'Select Category',
           message: 'Please select a category for this expense.',

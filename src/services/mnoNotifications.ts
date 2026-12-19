@@ -1,6 +1,6 @@
 import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
 import type { Category, Wallet } from '../types';
-import { ParsedMnoTransaction, parseSingleMnoSms } from './mnoParser';
+import { ParsedMnoTransaction, pairSelfTransfers, parseSingleMnoSms } from './mnoParser';
 
 interface NativeMnoModule {
   isPermissionGranted: () => Promise<boolean>;
@@ -20,6 +20,7 @@ export interface RawCapturedNotification {
 
 export interface CapturedMnoItem {
   nativeId: string;
+  pairedNativeIds?: string[];
   packageName: string;
   title: string;
   timestamp: number;
@@ -91,7 +92,31 @@ export const getCapturedMnoTransactions = async (
         parsed: { ...parsed, id: item.id },
       });
     }
-    return results;
+
+    // Pair self-transfers across captured notifications (e.g. Mixx -> HaloPesa)
+    const byId = new Map(results.map((r) => [r.nativeId, r]));
+    const pairedParsed = pairSelfTransfers(results.map((r) => r.parsed));
+    return pairedParsed.map((p) => {
+      if (p.pairedIds && p.pairedIds.length >= 2) {
+        const first = byId.get(p.pairedIds[0]) || results[0];
+        return {
+          nativeId: p.pairedIds[0],
+          pairedNativeIds: p.pairedIds,
+          packageName: first?.packageName || '',
+          title: `${p.provider} → ${p.toProvider || ''}`,
+          timestamp: first?.timestamp || Date.now(),
+          parsed: p,
+        };
+      }
+      const orig = byId.get(p.id);
+      return orig || {
+        nativeId: p.id,
+        packageName: '',
+        title: p.provider,
+        timestamp: Date.now(),
+        parsed: p,
+      };
+    });
   } catch {
     return [];
   }
@@ -104,6 +129,12 @@ export const dismissCapturedNotification = async (nativeId: string): Promise<voi
     await mod.removePendingNotification(nativeId);
   } catch {
     // ignore
+  }
+};
+
+export const dismissCapturedNotifications = async (nativeIds: string[]): Promise<void> => {
+  for (const id of nativeIds) {
+    await dismissCapturedNotification(id);
   }
 };
 

@@ -5,6 +5,7 @@ import {
   ScrollView,
   Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -32,6 +33,12 @@ export const WhoField: React.FC<WhoFieldProps> = ({
     formKind,
     expenseSource,
     setExpenseSource,
+    onBehalfOfPerson,
+    setOnBehalfOfPerson,
+    peopleYouOwe,
+    onBehalfOfSummary,
+    knownDebtPeople,
+    selectedWallet,
     splitEnabled,
     setSplitEnabled,
     setSplitIncludeMe,
@@ -153,13 +160,18 @@ export const WhoField: React.FC<WhoFieldProps> = ({
 
   // 1. EXPENSE: Paid by (Me / They paid full / Me + others) + Split
   if (formKind === 'expense') {
+    const parsedAmt = parseCleanNumber(amountStr) || 0;
+    const otherKnownContacts = knownDebtPeople.filter(
+      (n) => !peopleYouOwe.some((p) => p.name.toLowerCase() === n.toLowerCase())
+    );
     return (
       <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.divider }]}>
         <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>PAID BY</Text>
-        <View style={styles.iouActionRow}>
+        <View style={[styles.iouActionRow, { flexWrap: 'wrap' }]}>
           {(
             [
               { key: 'wallet', label: 'Me', icon: 'wallet-outline' },
+              { key: 'on_behalf_of', label: 'For someone', icon: 'account-arrow-right-outline' },
               { key: 'borrowed_full', label: 'They paid full', icon: 'account-cash-outline' },
               { key: 'borrowed_partial', label: 'Me + others', icon: 'call-split' },
             ] as const
@@ -171,6 +183,7 @@ export const WhoField: React.FC<WhoFieldProps> = ({
                 style={[
                   styles.iouActionPill,
                   {
+                    minWidth: '46%',
                     backgroundColor: active ? theme.primaryContainer : theme.pillBg,
                     borderColor: active ? theme.primary : theme.divider,
                   },
@@ -180,6 +193,10 @@ export const WhoField: React.FC<WhoFieldProps> = ({
                   setExpenseSource(opt.key);
                   if (opt.key === 'wallet') {
                     setSplitIncludeMe(true);
+                  } else if (opt.key === 'on_behalf_of') {
+                    setSplitEnabled(false);
+                    setSettleIouEnabled(false);
+                    setActiveSheet('iou');
                   } else {
                     setSplitEnabled(false);
                     setSplitIncludeMe(opt.key === 'borrowed_partial');
@@ -210,7 +227,124 @@ export const WhoField: React.FC<WhoFieldProps> = ({
           })}
         </View>
 
-        {expenseSource !== 'wallet' && (
+        {expenseSource === 'on_behalf_of' && (
+          <View style={{ marginTop: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.divider, gap: 8 }}>
+            <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>
+              ON BEHALF OF (PASS-THROUGH)
+            </Text>
+            <TextInput
+              style={{
+                borderWidth: 1,
+                borderColor: onBehalfOfPerson.trim() ? theme.primary : theme.divider,
+                backgroundColor: theme.pillBg,
+                color: theme.onSurface,
+                borderRadius: M3Shape.small,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                fontSize: 13.5,
+                fontWeight: '700',
+              }}
+              placeholder="Who are you buying this for? (e.g. James)"
+              placeholderTextColor={theme.onSurfaceVariant}
+              value={onBehalfOfPerson}
+              onChangeText={setOnBehalfOfPerson}
+            />
+
+            {(peopleYouOwe.length > 0 || otherKnownContacts.length > 0) && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+                {peopleYouOwe.map((p) => {
+                  const selected = onBehalfOfPerson.trim().toLowerCase() === p.name.toLowerCase();
+                  return (
+                    <TouchableOpacity
+                      key={`owe-${p.name}`}
+                      onPress={() => setOnBehalfOfPerson(p.name)}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 4,
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: M3Shape.full,
+                        backgroundColor: selected ? theme.primary : theme.primaryContainer,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: '800',
+                          color: selected ? theme.onPrimary : theme.onPrimaryContainer,
+                        }}
+                      >
+                        {p.name} • Credit {formatCurrency(p.totalOwe, currency)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+                {otherKnownContacts.slice(0, 6).map((name) => {
+                  const selected = onBehalfOfPerson.trim().toLowerCase() === name.toLowerCase();
+                  return (
+                    <TouchableOpacity
+                      key={`known-${name}`}
+                      onPress={() => setOnBehalfOfPerson(name)}
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 5,
+                        borderRadius: M3Shape.full,
+                        backgroundColor: selected ? theme.primary : theme.pillBg,
+                        borderWidth: 1,
+                        borderColor: selected ? theme.primary : theme.divider,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: '700',
+                          color: selected ? theme.onPrimary : theme.onSurface,
+                        }}
+                      >
+                        {name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {onBehalfOfPerson.trim().length > 0 && (
+              <View
+                style={{
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  borderRadius: M3Shape.small,
+                  backgroundColor: theme.successContainer,
+                  gap: 2,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <MaterialCommunityIcons
+                    name="shield-check-outline"
+                    size={15}
+                    color={theme.onSuccessContainer}
+                  />
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.onSuccessContainer }}>
+                    {formatCurrency(0, currency)} personal spending (excluded from Analytics)
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 11, color: theme.onSuccessContainer, opacity: 0.9 }}>
+                  {parsedAmt <= 0
+                    ? `Enter an amount to deduct from ${selectedWallet?.name || 'wallet'} and adjust ${onBehalfOfPerson.trim()}'s balance.`
+                    : onBehalfOfSummary.totalYouOwe > 0 && onBehalfOfSummary.newLentAmount <= 0.009
+                      ? `Deducts ${formatCurrency(parsedAmt, currency)} from ${selectedWallet?.name || 'wallet'} • Reduces what you owe ${onBehalfOfPerson.trim()} to ${formatCurrency(onBehalfOfSummary.remainingYouOwe, currency)}.`
+                      : onBehalfOfSummary.offsetAmount > 0.009
+                        ? `Deducts ${formatCurrency(parsedAmt, currency)} from ${selectedWallet?.name || 'wallet'} • Clears ${formatCurrency(onBehalfOfSummary.offsetAmount, currency)} owed to ${onBehalfOfPerson.trim()} + they'll owe you ${formatCurrency(onBehalfOfSummary.newLentAmount, currency)}.`
+                        : `Deducts ${formatCurrency(parsedAmt, currency)} from ${selectedWallet?.name || 'wallet'} • Records ${formatCurrency(parsedAmt, currency)} loan owed by ${onBehalfOfPerson.trim()}.`}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {expenseSource !== 'wallet' && expenseSource !== 'on_behalf_of' && (
           <View style={{ marginTop: 4, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.divider, gap: 8 }}>
             <TouchableOpacity
               style={styles.accordionHeader}
