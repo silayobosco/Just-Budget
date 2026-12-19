@@ -31,6 +31,8 @@ import { OverdueBillReminderBanner } from '../components/OverdueBillReminderBann
 import { SmsEditOptions, SmsImportModal } from '../components/SmsImportModal';
 import { ExpensePaidBy } from '../components/transaction/formConfig';
 import { ParsedMnoTransaction } from '../services/mnoParser';
+import { extractMerchantKeyword } from '../services/mnoCategorizer';
+import { upsertMnoCategoryRule } from '../services/mnoRulesStorage';
 import {
   dismissCapturedNotifications,
   getCapturedMnoTransactions,
@@ -224,6 +226,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [smsImportModalVisible, setSmsImportModalVisible] = useState<boolean>(false);
   const [pendingSmsCount, setPendingSmsCount] = useState<number>(0);
   const [editingCapturedNativeIds, setEditingCapturedNativeIds] = useState<string[]>([]);
+  const [editingSmsSourceItem, setEditingSmsSourceItem] = useState<ParsedMnoTransaction | null>(null);
 
   useEffect(() => {
     if (!isNativeNotificationCaptureAvailable()) return;
@@ -843,6 +846,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       repeat_split_participants: txData.repeat_split_participants,
     });
 
+    if (editingSmsSourceItem && txData.type !== 'transfer' && txData.category_id) {
+      const kw = extractMerchantKeyword(editingSmsSourceItem);
+      if (kw.length >= 3 && kw.toLowerCase() !== editingSmsSourceItem.provider.toLowerCase()) {
+        upsertMnoCategoryRule({
+          keyword: kw,
+          txType: txData.type,
+          category_id: txData.category_id,
+          subcategory_id: txData.subcategory_id,
+          source: 'learned',
+        });
+      }
+      setEditingSmsSourceItem(null);
+    }
     if (editingCapturedNativeIds.length > 0) {
       await dismissCapturedNotifications(editingCapturedNativeIds);
       setEditingCapturedNativeIds([]);
@@ -3100,6 +3116,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           setPrefilledOnBehalfOfPerson(undefined);
           setPrefilledSettleDebtIds(undefined);
           setEditingCapturedNativeIds([]);
+          setEditingSmsSourceItem(null);
           setDetailsModalVisible(false);
         }}
         onSave={handleSaveTransactionDetails}
@@ -3120,6 +3137,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             wallet_id: item.suggestedWalletId || wallets[0]?.id || '',
             to_wallet_id: item.type === 'transfer' ? item.suggestedToWalletId : undefined,
             category_id: item.type === 'transfer' ? undefined : item.suggestedCategoryId,
+            subcategory_id: item.type === 'transfer' ? undefined : item.suggestedSubcategoryId,
             type: item.type,
             amount: item.amount,
             tax_amount: item.tax_amount,
@@ -3134,6 +3152,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         onEditParsed={(item: ParsedMnoTransaction, options?: SmsEditOptions) => {
           setSmsImportModalVisible(false);
           setEditingCapturedNativeIds(options?.nativeIds || []);
+          setEditingSmsSourceItem(item);
           setActiveTxType(item.type);
           setAmountStr(item.amount.toString());
           setSelectedWalletId(item.suggestedWalletId || wallets[0]?.id || '');
@@ -3142,6 +3161,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             setPrefilledCategoryId(
               categories.some((c) => c.id === 'cat-loans-in') ? 'cat-loans-in' : item.suggestedCategoryId
             );
+            setPrefilledSubcategoryId(undefined);
             setPrefilledSettleDebtIds(options.matchedDebtIds);
             setPrefilledExpenseSource(undefined);
             setPrefilledOnBehalfOfPerson(undefined);
@@ -3149,16 +3169,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             setPrefilledCategoryId(
               categories.some((c) => c.id === 'cat-loans-out') ? 'cat-loans-out' : item.suggestedCategoryId
             );
+            setPrefilledSubcategoryId(undefined);
             setPrefilledExpenseSource('on_behalf_of');
             setPrefilledOnBehalfOfPerson(options.matchedPersonName);
             setPrefilledSettleDebtIds(undefined);
           } else {
             setPrefilledCategoryId(item.type === 'transfer' ? undefined : item.suggestedCategoryId);
+            setPrefilledSubcategoryId(item.type === 'transfer' ? undefined : item.suggestedSubcategoryId);
             setPrefilledExpenseSource(undefined);
             setPrefilledOnBehalfOfPerson(undefined);
             setPrefilledSettleDebtIds(undefined);
           }
-          setPrefilledSubcategoryId(undefined);
           setPrefilledNote(item.note);
           setPrefilledDate(item.date);
           setPrefilledTime(item.time);

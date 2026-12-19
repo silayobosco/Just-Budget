@@ -21,6 +21,8 @@ export interface ParsedMnoTransaction {
   suggestedWalletId?: string;
   suggestedToWalletId?: string;
   suggestedCategoryId?: string;
+  suggestedSubcategoryId?: string;
+  categoryMatchSource?: 'user_rule' | 'learned_rule' | 'history' | 'default';
   pairedIds?: string[];
   rawText: string;
 }

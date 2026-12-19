@@ -25,6 +25,13 @@ import {
   parseMnoMessages,
 } from '../services/mnoParser';
 import {
+  MnoCategoryRule,
+  extractMerchantKeyword,
+  resolveMnoCategorization,
+} from '../services/mnoCategorizer';
+import { loadMnoCategoryRules } from '../services/mnoRulesStorage';
+import { SmsRulesModal } from './SmsRulesModal';
+import {
   CapturedMnoItem,
   clearAllCapturedNotifications,
   dismissCapturedNotifications,
@@ -86,6 +93,14 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
   } | null>(null);
   const [hasNotifAccess, setHasNotifAccess] = useState<boolean>(false);
   const [capturedItems, setCapturedItems] = useState<CapturedMnoItem[]>([]);
+  const [rules, setRules] = useState<MnoCategoryRule[]>([]);
+  const [rulesModalVisible, setRulesModalVisible] = useState<boolean>(false);
+  const [rulePrefill, setRulePrefill] = useState<{
+    keyword?: string;
+    txType?: 'any' | 'expense' | 'income';
+    categoryId?: string;
+    subcategoryId?: string;
+  }>({});
   const nativeSupported = isNativeNotificationCaptureAvailable();
 
   const refreshCapturedQueue = useCallback(async () => {
@@ -106,6 +121,7 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
     if (!visible) return;
     setLoggedIds(new Set());
     setBalanceSyncBanner(null);
+    setRules(loadMnoCategoryRules());
     refreshCapturedQueue();
     Clipboard.getStringAsync()
       .then((clip) => {
@@ -131,9 +147,29 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
     };
   }, [visible, refreshCapturedQueue]);
 
+  const enrichItem = useCallback(
+    (item: ParsedMnoTransaction): ParsedMnoTransaction => {
+      if (item.type === 'transfer') return item;
+      const resolved = resolveMnoCategorization(item, categories, rules, transactions);
+      return {
+        ...item,
+        suggestedCategoryId: resolved.categoryId ?? item.suggestedCategoryId,
+        suggestedSubcategoryId: resolved.subcategoryId ?? item.suggestedSubcategoryId,
+        suggestedWalletId: resolved.walletId ?? item.suggestedWalletId,
+        categoryMatchSource: resolved.matchSource,
+      };
+    },
+    [categories, rules, transactions]
+  );
+
+  const enrichedCapturedItems = useMemo(
+    () => capturedItems.map((c) => ({ ...c, parsed: enrichItem(c.parsed) })),
+    [capturedItems, enrichItem]
+  );
+
   const parsedList = useMemo(
-    () => parseMnoMessages(rawText, wallets, categories),
-    [rawText, wallets, categories]
+    () => parseMnoMessages(rawText, wallets, categories).map(enrichItem),
+    [rawText, wallets, categories, enrichItem]
   );
 
   const handlePasteClipboard = async () => {
@@ -207,6 +243,7 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
       ? wallets.find((w) => w.id === item.suggestedToWalletId)
       : undefined;
     const cat = categories.find((c) => c.id === item.suggestedCategoryId);
+    const sub = cat?.subcategories?.find((s) => s.id === item.suggestedSubcategoryId);
     const alreadyInDb = isMnoAlreadyLogged(item, transactions);
     const isLogged = loggedIds.has(item.id);
     const isBusy = busyId === item.id;
@@ -312,11 +349,65 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
             )
           )}
           {!isTransfer && cat && (
-            <View style={[styles.metaChip, { backgroundColor: theme.pillBg }]}>
-              <Text style={{ fontSize: 11, fontWeight: '700', color: theme.onSurface }}>
-                Category: {cat.name}
+            <View
+              style={[
+                styles.metaChip,
+                {
+                  backgroundColor:
+                    item.categoryMatchSource === 'user_rule'
+                      ? theme.primaryContainer
+                      : theme.pillBg,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  fontSize: 11,
+                  fontWeight: '700',
+                  color:
+                    item.categoryMatchSource === 'user_rule'
+                      ? theme.onPrimaryContainer
+                      : theme.onSurface,
+                }}
+              >
+                {cat.name}
+                {sub ? ` › ${sub.name}` : ''}
+                {item.categoryMatchSource === 'user_rule'
+                  ? ' (Rule)'
+                  : item.categoryMatchSource === 'learned_rule'
+                    ? ' (Learned)'
+                    : ''}
               </Text>
             </View>
+          )}
+          {!isTransfer && (
+            <TouchableOpacity
+              onPress={() => {
+                setRulePrefill({
+                  keyword: extractMerchantKeyword(item),
+                  txType: item.type === 'income' ? 'income' : 'expense',
+                  categoryId: item.suggestedCategoryId,
+                  subcategoryId: item.suggestedSubcategoryId,
+                });
+                setRulesModalVisible(true);
+              }}
+              style={[
+                styles.metaChip,
+                {
+                  backgroundColor: theme.surface,
+                  borderWidth: 1,
+                  borderColor: theme.primary + '55',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 3,
+                },
+              ]}
+            >
+              <MaterialCommunityIcons name="tag-plus-outline" size={11} color={theme.primary} />
+              <Text style={{ fontSize: 10.5, fontWeight: '800', color: theme.primary }}>
+                {item.categoryMatchSource === 'user_rule' ? 'Edit Rule' : '+ Rule'}
+              </Text>
+            </TouchableOpacity>
           )}
           {item.tax_amount > 0 && (
             <View style={[styles.metaChip, { backgroundColor: theme.errorContainer }]}>
@@ -543,6 +634,22 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
             </Text>
           </View>
           <TouchableOpacity
+            onPress={() => {
+              setRulePrefill({});
+              setRulesModalVisible(true);
+            }}
+            style={[
+              styles.pastePill,
+              { backgroundColor: theme.pillBg, borderWidth: 1, borderColor: theme.divider },
+            ]}
+            activeOpacity={0.75}
+          >
+            <MaterialCommunityIcons name="tune-variant" size={14} color={theme.onSurface} />
+            <Text style={{ fontSize: 11.5, fontWeight: '800', color: theme.onSurface }}>
+              Rules{rules.length > 0 ? ` (${rules.length})` : ''}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             onPress={handlePasteClipboard}
             style={[styles.pastePill, { backgroundColor: theme.primaryContainer }]}
             activeOpacity={0.75}
@@ -662,11 +769,11 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
           )}
 
           {/* Captured Notifications Inbox */}
-          {capturedItems.length > 0 && (
+          {enrichedCapturedItems.length > 0 && (
             <View style={{ gap: 8 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                 <Text style={{ fontSize: 12, fontWeight: '800', color: theme.primary }}>
-                  CAPTURED NOTIFICATIONS ({capturedItems.length})
+                  CAPTURED NOTIFICATIONS ({enrichedCapturedItems.length})
                 </Text>
                 <TouchableOpacity
                   onPress={async () => {
@@ -678,7 +785,7 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
                 </TouchableOpacity>
               </View>
 
-              {capturedItems.map(({ nativeId, pairedNativeIds, parsed: item }) =>
+              {enrichedCapturedItems.map(({ nativeId, pairedNativeIds, parsed: item }) =>
                 renderParsedCard(item, {
                   key: nativeId,
                   nativeIds: pairedNativeIds && pairedNativeIds.length > 0 ? pairedNativeIds : [nativeId],
@@ -740,6 +847,20 @@ export const SmsImportModal: React.FC<SmsImportModalProps> = ({
           </View>
         </ScrollView>
       </View>
+
+      <SmsRulesModal
+        visible={rulesModalVisible}
+        rules={rules}
+        categories={categories}
+        wallets={wallets}
+        theme={theme}
+        prefillKeyword={rulePrefill.keyword}
+        prefillTxType={rulePrefill.txType}
+        prefillCategoryId={rulePrefill.categoryId}
+        prefillSubcategoryId={rulePrefill.subcategoryId}
+        onRulesChange={setRules}
+        onClose={() => setRulesModalVisible(false)}
+      />
     </Modal>
   );
 };
