@@ -3,6 +3,7 @@ import { StyleSheet, View, ActivityIndicator } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BudgetProvider, useBudget } from './src/context/BudgetContext';
+import { AuthProvider } from './src/context/AuthContext';
 import { Header } from './src/components/Header';
 import { BottomTabs, TabType } from './src/components/BottomTabs';
 import { BudgetCycleModal } from './src/components/BudgetCycleModal';
@@ -96,7 +97,9 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <BudgetProvider>
-        <MainApp />
+        <AuthProvider>
+          <MainApp />
+        </AuthProvider>
       </BudgetProvider>
     </SafeAreaProvider>
   );

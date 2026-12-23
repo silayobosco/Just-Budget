@@ -1,0 +1,556 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Just Budget (Personal Finance App)
+// ===============================================================
+//
+// Strictly single-user private data model (no sharing, no roles).
+// Every document lives under users/{userId} and is owned exclusively
+// by the authenticated user whose request.auth.uid == userId.
+//
+// Collection: users/{userId}
+//   - email: string | null (optional, valid email, <= 254 chars)
+//   - displayName: string | null (optional, <= 120 chars)
+//   - photoURL: string | null (optional, http(s) URL, <= 1024 chars)
+//   - updated_at: string (1..64 chars) | timestamp (optional)
+//   - created_at: string (1..64 chars) | timestamp (optional, immutable)
+//   - lastSyncAt: string (1..64 chars) | timestamp (optional)
+//   - _deviceId: string (optional, 1..128 chars)
+//
+// Multi-Device Sync Subcollections under users/{userId}/:
+// Every synced document contains:
+//   - updated_at: string (required, ISO timestamp, 10..64 chars)
+//   - _deviceId: string (required, 1..128 chars)
+//   - deleted: bool (optional; when true, document may be a minimal tombstone)
+//
+// 1. users/{userId}/wallets/{docId}
+//    - id, name, currency, starting_balance, current_balance, color, icon (required)
+//    - is_default, goal_amount, goal_deadline, spendable_amount (optional)
+//
+// 2. users/{userId}/categories/{docId}
+//    - id, name, type ('expense'|'income'), icon, color (required)
+//    - is_default, exclude_from_analytics, sort_order (optional)
+//
+// 3. users/{userId}/subcategories/{docId}
+//    - id, category_id, name (required)
+//
+// 4. users/{userId}/transactions/{docId}
+//    - id, wallet_id, type ('expense'|'income'|'transfer'), amount, currency,
+//      base_amount, date (required)
+//    - category_id, subcategory_id, tax_amount, time, is_paid, media_uri,
+//      note, to_wallet_id, recurring_bill_id, created_at (optional)
+//
+// 5. users/{userId}/budget_cycles/{docId}
+//    - id, name, start_date, end_date (required)
+//    - target_budget, target_income, is_active (optional)
+//
+// 6. users/{userId}/recurring_bills/{docId}
+//    - id, name, amount, currency, frequency ('weekly'|'monthly'|'yearly'),
+//      due_day (1..31), next_due_date, wallet_id (required)
+//    - type, category_id, subcategory_id, reminder_enabled, is_active,
+//      end_type, end_occurrences, end_date, occurrences_count, paid_by,
+//      split_participants, created_at (optional)
+//
+// 7. users/{userId}/budgets/{docId}
+//    - id, scope ('overall'|'category'|'subcategory'), amount (>= 0), period (required)
+//    - category_id, subcategory_id, created_at (optional)
+//
+// 8. users/{userId}/debts/{docId}
+//    - id, type ('lent'|'borrowed'), person_name, amount (>= 0), currency,
+//      date, status ('open'|'settled') (required)
+//    - paid_amount, due_date, note, wallet_id, origin_transaction_id, created_at (optional)
+//
+// 9. users/{userId}/debt_settlements/{docId}
+//    - id, debt_id, debt_type ('lent'|'borrowed'), person_name,
+//      applied_amount (>= 0), currency (required)
+//    - transaction_id, excess_amount, excess_mode, created_debt_id, created_at (optional)
+//
+// 10. users/{userId}/settings/{docId}
+//     - key, value (required); id (optional)
+//
+// 11. users/{userId}/quick_register_prefs/{docId}
+//     - preset_key, status (required); payload, variable_amount, id (optional)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data is map && data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data is map && data.keys().hasOnly(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isOptionalNonNegativeNumber(data, field) {
+      return !(field in data) || data[field] == null ||
+        (data[field] is number && data[field] >= 0);
+    }
+
+    // SQLite stores booleans as 0/1 integers; JS models use booleans.
+    function isBoolOrFlag(val) {
+      return val is bool || (val is int && (val == 0 || val == 1));
+    }
+
+    function isOptionalBoolOrFlag(data, field) {
+      return !(field in data) || data[field] == null || isBoolOrFlag(data[field]);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 1024 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isOptionalDateOrTimestamp(data, field) {
+      return !(field in data) || data[field] == null ||
+        data[field] is timestamp ||
+        (data[field] is string && data[field].size() >= 1 && data[field].size() <= 64);
+    }
+
+    // Common sync metadata required on all synced subcollection documents
+    function hasValidSyncMeta(data) {
+      return data is map &&
+        data.keys().hasAll(['updated_at', '_deviceId']) &&
+        data.updated_at is string &&
+        data.updated_at.size() >= 10 &&
+        data.updated_at.size() <= 64 &&
+        isNonEmptyString(data._deviceId, 128) &&
+        (!('deleted' in data) || data.deleted is bool);
+    }
+
+    // Minimal soft-delete tombstone for multi-device sync
+    function isValidTombstone(data) {
+      return hasValidSyncMeta(data) &&
+        'deleted' in data &&
+        data.deleted == true &&
+        hasOnlyAllowedFields(data, ['id', 'key', 'preset_key', 'deleted', 'updated_at', '_deviceId']) &&
+        isOptionalString(data, 'id', 256) &&
+        isOptionalString(data, 'key', 128) &&
+        isOptionalString(data, 'preset_key', 256);
+    }
+
+    // Ensure primary key field is not mutated on update when present on both docs
+    function keyFieldUnchanged(field) {
+      return !(field in resource.data) ||
+        !(field in request.resource.data) ||
+        request.resource.data[field] == resource.data[field];
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUserProfile(data) {
+      return data is map &&
+        hasOnlyAllowedFields(data, [
+          'email', 'displayName', 'photoURL',
+          'updated_at', 'created_at', 'lastSyncAt', '_deviceId'
+        ]) &&
+        (!('email' in data) || data.email == null || isValidEmail(data.email)) &&
+        isOptionalString(data, 'displayName', 120) &&
+        (!('photoURL' in data) || data.photoURL == null || isValidUrl(data.photoURL)) &&
+        isOptionalDateOrTimestamp(data, 'updated_at') &&
+        isOptionalDateOrTimestamp(data, 'created_at') &&
+        isOptionalDateOrTimestamp(data, 'lastSyncAt') &&
+        isOptionalString(data, '_deviceId', 128);
+    }
+
+    function isValidWallet(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'name', 'currency', 'starting_balance', 'current_balance',
+          'color', 'icon', 'is_default', 'goal_amount', 'goal_deadline',
+          'spendable_amount', 'deleted', 'updated_at', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'name', 'currency', 'starting_balance', 'current_balance',
+          'color', 'icon'
+        ]) &&
+        isNonEmptyString(data.id, 128) &&
+        isNonEmptyString(data.name, 120) &&
+        isNonEmptyString(data.currency, 16) &&
+        data.starting_balance is number &&
+        data.current_balance is number &&
+        isNonEmptyString(data.color, 32) &&
+        isNonEmptyString(data.icon, 64) &&
+        isOptionalBoolOrFlag(data, 'is_default') &&
+        isOptionalNonNegativeNumber(data, 'goal_amount') &&
+        isOptionalString(data, 'goal_deadline', 32) &&
+        isOptionalNumber(data, 'spendable_amount')
+      );
+    }
+
+    function isValidCategory(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'name', 'type', 'icon', 'color', 'is_default',
+          'exclude_from_analytics', 'sort_order', 'deleted', 'updated_at', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, ['id', 'name', 'type', 'icon', 'color']) &&
+        isNonEmptyString(data.id, 128) &&
+        isNonEmptyString(data.name, 120) &&
+        data.type in ['expense', 'income'] &&
+        isNonEmptyString(data.icon, 64) &&
+        isNonEmptyString(data.color, 32) &&
+        isOptionalBoolOrFlag(data, 'is_default') &&
+        isOptionalBoolOrFlag(data, 'exclude_from_analytics') &&
+        isOptionalNumber(data, 'sort_order')
+      );
+    }
+
+    function isValidSubcategory(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'category_id', 'name', 'deleted', 'updated_at', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, ['id', 'category_id', 'name']) &&
+        isNonEmptyString(data.id, 128) &&
+        isNonEmptyString(data.category_id, 128) &&
+        isNonEmptyString(data.name, 120)
+      );
+    }
+
+    function isValidTransaction(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'wallet_id', 'category_id', 'subcategory_id', 'type',
+          'amount', 'tax_amount', 'currency', 'base_amount', 'date', 'time',
+          'is_paid', 'media_uri', 'note', 'to_wallet_id', 'recurring_bill_id',
+          'created_at', 'updated_at', 'deleted', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'wallet_id', 'type', 'amount', 'currency', 'base_amount', 'date'
+        ]) &&
+        isNonEmptyString(data.id, 128) &&
+        isNonEmptyString(data.wallet_id, 128) &&
+        isOptionalString(data, 'category_id', 128) &&
+        isOptionalString(data, 'subcategory_id', 128) &&
+        data.type in ['expense', 'income', 'transfer'] &&
+        data.amount is number &&
+        isOptionalNumber(data, 'tax_amount') &&
+        isNonEmptyString(data.currency, 16) &&
+        data.base_amount is number &&
+        isNonEmptyString(data.date, 32) &&
+        isOptionalString(data, 'time', 32) &&
+        isOptionalBoolOrFlag(data, 'is_paid') &&
+        isOptionalString(data, 'media_uri', 2048) &&
+        isOptionalString(data, 'note', 2000) &&
+        isOptionalString(data, 'to_wallet_id', 128) &&
+        isOptionalString(data, 'recurring_bill_id', 128) &&
+        isOptionalString(data, 'created_at', 64)
+      );
+    }
+
+    function isValidBudgetCycle(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'name', 'start_date', 'end_date', 'target_budget',
+          'target_income', 'is_active', 'deleted', 'updated_at', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, ['id', 'name', 'start_date', 'end_date']) &&
+        isNonEmptyString(data.id, 128) &&
+        isNonEmptyString(data.name, 120) &&
+        isNonEmptyString(data.start_date, 32) &&
+        isNonEmptyString(data.end_date, 32) &&
+        isOptionalNonNegativeNumber(data, 'target_budget') &&
+        isOptionalNonNegativeNumber(data, 'target_income') &&
+        isOptionalBoolOrFlag(data, 'is_active')
+      );
+    }
+
+    function isValidRecurringBill(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'name', 'amount', 'currency', 'frequency', 'type',
+          'due_day', 'next_due_date', 'category_id', 'subcategory_id',
+          'wallet_id', 'reminder_enabled', 'is_active', 'end_type',
+          'end_occurrences', 'end_date', 'occurrences_count', 'paid_by',
+          'split_participants', 'created_at', 'deleted', 'updated_at', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'name', 'amount', 'currency', 'frequency',
+          'due_day', 'next_due_date', 'wallet_id'
+        ]) &&
+        isNonEmptyString(data.id, 128) &&
+        isNonEmptyString(data.name, 160) &&
+        data.amount is number &&
+        isNonEmptyString(data.currency, 16) &&
+        data.frequency in ['weekly', 'monthly', 'yearly'] &&
+        (!('type' in data) || data.type == null || data.type in ['expense', 'income']) &&
+        data.due_day is number && data.due_day >= 1 && data.due_day <= 31 &&
+        isNonEmptyString(data.next_due_date, 32) &&
+        isOptionalString(data, 'category_id', 128) &&
+        isOptionalString(data, 'subcategory_id', 128) &&
+        isNonEmptyString(data.wallet_id, 128) &&
+        isOptionalBoolOrFlag(data, 'reminder_enabled') &&
+        isOptionalBoolOrFlag(data, 'is_active') &&
+        (!('end_type' in data) || data.end_type == null || data.end_type in ['never', 'after_occurrences', 'on_date']) &&
+        isOptionalNonNegativeNumber(data, 'end_occurrences') &&
+        isOptionalString(data, 'end_date', 32) &&
+        isOptionalNonNegativeNumber(data, 'occurrences_count') &&
+        (!('paid_by' in data) || data.paid_by == null || data.paid_by in ['wallet', 'borrowed_full', 'borrowed_partial']) &&
+        isOptionalString(data, 'split_participants', 10000) &&
+        isOptionalString(data, 'created_at', 64)
+      );
+    }
+
+    function isValidBudget(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'scope', 'category_id', 'subcategory_id', 'amount',
+          'period', 'created_at', 'deleted', 'updated_at', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, ['id', 'scope', 'amount', 'period']) &&
+        isNonEmptyString(data.id, 128) &&
+        data.scope in ['overall', 'category', 'subcategory'] &&
+        isOptionalString(data, 'category_id', 128) &&
+        isOptionalString(data, 'subcategory_id', 128) &&
+        data.amount is number && data.amount >= 0 &&
+        isNonEmptyString(data.period, 64) &&
+        isOptionalString(data, 'created_at', 64)
+      );
+    }
+
+    function isValidDebt(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'type', 'person_name', 'amount', 'paid_amount', 'currency',
+          'date', 'due_date', 'note', 'wallet_id', 'origin_transaction_id',
+          'status', 'created_at', 'updated_at', 'deleted', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'type', 'person_name', 'amount', 'currency', 'date', 'status'
+        ]) &&
+        isNonEmptyString(data.id, 128) &&
+        data.type in ['lent', 'borrowed'] &&
+        isNonEmptyString(data.person_name, 160) &&
+        data.amount is number && data.amount >= 0 &&
+        isOptionalNonNegativeNumber(data, 'paid_amount') &&
+        isNonEmptyString(data.currency, 16) &&
+        isNonEmptyString(data.date, 32) &&
+        isOptionalString(data, 'due_date', 32) &&
+        isOptionalString(data, 'note', 2000) &&
+        isOptionalString(data, 'wallet_id', 128) &&
+        isOptionalString(data, 'origin_transaction_id', 128) &&
+        data.status in ['open', 'settled'] &&
+        isOptionalString(data, 'created_at', 64)
+      );
+    }
+
+    function isValidDebtSettlement(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'id', 'transaction_id', 'debt_id', 'debt_type', 'person_name',
+          'applied_amount', 'excess_amount', 'excess_mode', 'created_debt_id',
+          'currency', 'created_at', 'deleted', 'updated_at', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'debt_id', 'debt_type', 'person_name', 'applied_amount', 'currency'
+        ]) &&
+        isNonEmptyString(data.id, 128) &&
+        isOptionalString(data, 'transaction_id', 128) &&
+        isNonEmptyString(data.debt_id, 128) &&
+        data.debt_type in ['lent', 'borrowed'] &&
+        isNonEmptyString(data.person_name, 160) &&
+        data.applied_amount is number && data.applied_amount >= 0 &&
+        isOptionalNonNegativeNumber(data, 'excess_amount') &&
+        (!('excess_mode' in data) || data.excess_mode == null || data.excess_mode in ['tip', 'credit', 'none']) &&
+        isOptionalString(data, 'created_debt_id', 128) &&
+        isNonEmptyString(data.currency, 16) &&
+        isOptionalString(data, 'created_at', 64)
+      );
+    }
+
+    function isValidSetting(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'key', 'value', 'id', 'deleted', 'updated_at', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, ['key', 'value']) &&
+        isNonEmptyString(data.key, 128) &&
+        data.value is string && data.value.size() <= 10000 &&
+        isOptionalString(data, 'id', 128)
+      );
+    }
+
+    function isValidQuickRegisterPref(data) {
+      return isValidTombstone(data) || (
+        hasValidSyncMeta(data) &&
+        hasOnlyAllowedFields(data, [
+          'preset_key', 'status', 'payload', 'variable_amount',
+          'id', 'deleted', 'updated_at', '_deviceId'
+        ]) &&
+        hasRequiredFields(data, ['preset_key', 'status']) &&
+        isNonEmptyString(data.preset_key, 256) &&
+        isNonEmptyString(data.status, 64) &&
+        isOptionalString(data, 'payload', 10000) &&
+        isOptionalBoolOrFlag(data, 'variable_amount') &&
+        isOptionalString(data, 'id', 256)
+      );
+    }
+
+    // ===============================================================
+    // User Profile & Strictly Private Subcollections
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(userId) &&
+        isValidUserProfile(request.resource.data) &&
+        keyFieldUnchanged('created_at');
+      allow delete: if isOwner(userId);
+
+      match /wallets/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidWallet(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidWallet(request.resource.data) &&
+          keyFieldUnchanged('id');
+        allow delete: if isOwner(userId);
+      }
+
+      match /categories/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidCategory(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidCategory(request.resource.data) &&
+          keyFieldUnchanged('id');
+        allow delete: if isOwner(userId);
+      }
+
+      match /subcategories/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidSubcategory(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidSubcategory(request.resource.data) &&
+          keyFieldUnchanged('id');
+        allow delete: if isOwner(userId);
+      }
+
+      match /transactions/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTransaction(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidTransaction(request.resource.data) &&
+          keyFieldUnchanged('id');
+        allow delete: if isOwner(userId);
+      }
+
+      match /budget_cycles/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidBudgetCycle(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidBudgetCycle(request.resource.data) &&
+          keyFieldUnchanged('id');
+        allow delete: if isOwner(userId);
+      }
+
+      match /recurring_bills/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidRecurringBill(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidRecurringBill(request.resource.data) &&
+          keyFieldUnchanged('id');
+        allow delete: if isOwner(userId);
+      }
+
+      match /budgets/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidBudget(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidBudget(request.resource.data) &&
+          keyFieldUnchanged('id');
+        allow delete: if isOwner(userId);
+      }
+
+      match /debts/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDebt(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidDebt(request.resource.data) &&
+          keyFieldUnchanged('id');
+        allow delete: if isOwner(userId);
+      }
+
+      match /debt_settlements/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDebtSettlement(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidDebtSettlement(request.resource.data) &&
+          keyFieldUnchanged('id');
+        allow delete: if isOwner(userId);
+      }
+
+      match /settings/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidSetting(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidSetting(request.resource.data) &&
+          keyFieldUnchanged('key');
+        allow delete: if isOwner(userId);
+      }
+
+      match /quick_register_prefs/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidQuickRegisterPref(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidQuickRegisterPref(request.resource.data) &&
+          keyFieldUnchanged('preset_key');
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny — Reject all unmatched paths
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

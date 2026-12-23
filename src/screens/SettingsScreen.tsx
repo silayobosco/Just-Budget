@@ -16,9 +16,11 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useBudget } from '../context/BudgetContext';
+import { useAuth } from '../context/AuthContext';
 import { lightTheme, darkTheme, M3Shape, M3Elevation } from '../theme';
 import { formatCurrency } from '../utils/format';
 import { Transaction, BillFrequency, RecurrenceEndType } from '../types';
+import { AccountSyncModal } from '../components/AccountSyncModal';
 import { CategoryManagerModal } from '../components/CategoryManagerModal';
 import { SecuritySetupModal } from '../components/SecuritySetupModal';
 import { ModifiedTransactionsModal } from '../components/ModifiedTransactionsModal';
@@ -98,6 +100,8 @@ export const SettingsScreen: React.FC = () => {
   } = useBudget();
   const theme = settings.theme_mode === 'dark' ? darkTheme : lightTheme;
   const isDark = settings.theme_mode === 'dark';
+  const { user, syncStatus, lastSyncedAt, isConfigured } = useAuth();
+  const [accountSyncModalVisible, setAccountSyncModalVisible] = useState(false);
 
   const [categoriesModalVisible, setCategoriesModalVisible] = useState(false);
   const [modifiedModalVisible, setModifiedModalVisible] = useState(false);
@@ -431,6 +435,68 @@ export const SettingsScreen: React.FC = () => {
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        {/* SECTION 0: ACCOUNT & CLOUD SYNC */}
+        <Text style={[styles.sectionHeader, { color: theme.primary }]}>ACCOUNT & CLOUD SYNC</Text>
+        <View style={[styles.cardGroup, { backgroundColor: theme.cardBg, borderColor: theme.divider }, M3Elevation.level1]}>
+          <TouchableOpacity
+            style={styles.listItemRow}
+            onPress={() => setAccountSyncModalVisible(true)}
+            activeOpacity={0.7}
+          >
+            <View
+              style={[
+                styles.itemIconCircle,
+                {
+                  backgroundColor: user
+                    ? syncStatus === 'error'
+                      ? theme.errorContainer
+                      : theme.successContainer
+                    : theme.primaryContainer,
+                },
+              ]}
+            >
+              <MaterialCommunityIcons
+                name={
+                  !user
+                    ? 'cloud-sync-outline'
+                    : syncStatus === 'error'
+                      ? 'cloud-alert'
+                      : 'cloud-check-outline'
+                }
+                size={20}
+                color={
+                  !user
+                    ? theme.onPrimaryContainer
+                    : syncStatus === 'error'
+                      ? theme.onErrorContainer
+                      : theme.onSuccessContainer
+                }
+              />
+            </View>
+            <View style={styles.itemTextWrap}>
+              <Text style={[styles.itemTitle, { color: theme.onSurface }]}>
+                {user ? user.displayName || user.email : 'Sign In & Cloud Sync'}
+              </Text>
+              <Text style={[styles.itemSubtitle, { color: theme.onSurfaceVariant }]} numberOfLines={2}>
+                {user
+                  ? `${user.email} • ${
+                      syncStatus === 'syncing'
+                        ? 'Syncing...'
+                        : syncStatus === 'error'
+                          ? 'Sync error (tap to retry)'
+                          : lastSyncedAt
+                            ? 'Live multi-device sync active'
+                            : 'Connected'
+                    }`
+                  : isConfigured
+                    ? 'Local-only mode • Tap to sign in & sync across devices'
+                    : 'Local-only mode • Tap to connect Firebase & enable sync'}
+              </Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={20} color={theme.onSurfaceVariant} />
+          </TouchableOpacity>
+        </View>
+
         {/* SECTION 1: PREFERENCES & CURRENCY */}
         <Text style={[styles.sectionHeader, { color: theme.primary }]}>PREFERENCES & CURRENCY</Text>
         <View style={[styles.cardGroup, { backgroundColor: theme.cardBg, borderColor: theme.divider }, M3Elevation.level1]}>
@@ -1061,6 +1127,13 @@ export const SettingsScreen: React.FC = () => {
       <CategoryManagerModal
         visible={categoriesModalVisible}
         onClose={() => setCategoriesModalVisible(false)}
+      />
+
+      {/* Account & Cloud Sync Modal */}
+      <AccountSyncModal
+        visible={accountSyncModalVisible}
+        theme={theme}
+        onClose={() => setAccountSyncModalVisible(false)}
       />
 
       {/* Security Setup Modal (PIN & Biometrics) */}

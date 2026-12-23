@@ -1,5 +1,6 @@
 import { getDB } from './db';
 import type { MnoCategoryRule } from './mnoCategorizer';
+import { schedulePushLocalChanges } from './cloudSync';
 
 const SETTINGS_KEY = 'mno_category_rules';
 
@@ -25,6 +26,7 @@ export const saveMnoCategoryRules = (rules: MnoCategoryRule[]): void => {
       SETTINGS_KEY,
       JSON.stringify(rules),
     ]);
+    schedulePushLocalChanges();
   } catch {
     // ignore
   }

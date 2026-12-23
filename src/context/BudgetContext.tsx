@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { AppState, AppStateStatus } from 'react-native';
 import { getDB, initDatabase, ensureDefaultWallets, ensureDefaultExpenseCategories, ensureDefaultIncomeCategories, restoreAllDefaultCategories } from '../services/db';
 import { exportBackupData, importBackupData, pickBackupFileAsync, restoreFromBackupContentAsync } from '../services/backup';
+import { schedulePushLocalChanges } from '../services/cloudSync';
 import { hashPin, verifyPin, authenticateWithBiometrics, checkBiometricsAvailable } from '../services/security';
 import { syncAllRemindersAsync, requestNotificationPermissionsAsync } from '../services/notifications';
 import { formatCycleDateRange, getRegularCycleDates, formatCurrency } from '../utils/format';
@@ -568,6 +569,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } catch {
         setDebtSettlements([]);
       }
+      schedulePushLocalChanges();
     } catch (err) {
       console.error('Error loading budget data:', err);
     } finally {
