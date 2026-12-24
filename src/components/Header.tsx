@@ -8,6 +8,7 @@ import { formatCycleDateRange, formatCurrency } from '../utils/format';
 import { TabType } from './BottomTabs';
 import { CycleModeSwitcherModal } from './CycleModeSwitcherModal';
 import { AccountSyncModal } from './AccountSyncModal';
+import { AiAssistantModal } from './AiAssistantModal';
 
 interface HeaderProps {
   currentTab?: TabType;
@@ -38,6 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const [modeModalVisible, setModeModalVisible] = useState(false);
   const [accountModalVisible, setAccountModalVisible] = useState(false);
+  const [aiModalVisible, setAiModalVisible] = useState(false);
 
   const isCalendarTab = currentTab === 'calendar';
   const isRegularMode = settings.cycle_mode === 'regular';
@@ -100,8 +102,31 @@ export const Header: React.FC<HeaderProps> = ({
           </View>
         </View>
 
-        {/* Right Actions: Cloud Sync indicator + Total Wallets Balance */}
+        {/* Right Actions: AI Assistant + Cloud Sync indicator + Total Wallets Balance */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <TouchableOpacity
+            onPress={() => setAiModalVisible(true)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Open Just Budget AI Assistant"
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: 16,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: theme.primaryContainer,
+              borderWidth: 1,
+              borderColor: theme.primary + '44',
+            }}
+          >
+            <MaterialCommunityIcons
+              name="shimmer"
+              size={16}
+              color={theme.onPrimaryContainer}
+            />
+          </TouchableOpacity>
+
           <TouchableOpacity
             onPress={() => setAccountModalVisible(true)}
             activeOpacity={0.7}
@@ -188,6 +213,13 @@ export const Header: React.FC<HeaderProps> = ({
         visible={accountModalVisible}
         theme={theme}
         onClose={() => setAccountModalVisible(false)}
+      />
+
+      {/* Just Budget AI Assistant Modal */}
+      <AiAssistantModal
+        visible={aiModalVisible}
+        theme={theme}
+        onClose={() => setAiModalVisible(false)}
       />
     </View>
   );

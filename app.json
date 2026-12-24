@@ -18,6 +18,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.anonymous.justbudget",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "CAMERA",
         "POST_NOTIFICATIONS",
