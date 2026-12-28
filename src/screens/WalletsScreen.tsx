@@ -38,6 +38,7 @@ export const WalletsScreen: React.FC = () => {
     recurringBills,
     categories,
     budgets,
+    debts,
     allCycles,
     currentCycle,
     addTransaction,
@@ -748,9 +749,153 @@ export const WalletsScreen: React.FC = () => {
               })
             )}
 
+            {/* PEOPLE (IOUs) — DERIVED OPEN BALANCES */}
+            {(() => {
+              const byPerson = new Map<
+                string,
+                { name: string; owedToMe: number; iOwe: number; openCount: number; currency: string }
+              >();
+              for (const d of debts) {
+                if (d.status === 'settled') continue;
+                const rem = Math.max(0, (d.amount || 0) - (d.paid_amount || 0));
+                if (rem <= 0.009) continue;
+                const cleanName = (d.person_name || '').trim();
+                if (!cleanName) continue;
+                const key = cleanName.toLowerCase();
+                const cur = byPerson.get(key) || {
+                  name: cleanName,
+                  owedToMe: 0,
+                  iOwe: 0,
+                  openCount: 0,
+                  currency: d.currency || settings.base_currency,
+                };
+                if (d.type === 'lent') cur.owedToMe += rem;
+                else cur.iOwe += rem;
+                cur.openCount += 1;
+                byPerson.set(key, cur);
+              }
+              const peopleList = Array.from(byPerson.values())
+                .map((p) => ({
+                  ...p,
+                  net: Math.round((p.owedToMe - p.iOwe) * 100) / 100,
+                }))
+                .filter((p) => Math.abs(p.net) >= 0.01)
+                .sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
+
+              if (peopleList.length === 0) return null;
+              const totalNet = Math.round(peopleList.reduce((s, p) => s + p.net, 0) * 100) / 100;
+
+              return (
+                <View style={{ marginTop: 10 }}>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: 8,
+                    }}
+                  >
+                    <Text style={[styles.sectionTitle, { color: theme.onSurface, marginBottom: 0 }]}>
+                      People (IOUs)
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => setMoneyTab('loans')}
+                      activeOpacity={0.7}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '800',
+                          color: totalNet >= 0 ? theme.success : theme.error,
+                        }}
+                      >
+                        Net {totalNet >= 0 ? '+' : ''}
+                        {formatCurrency(totalNet, settings.base_currency)}
+                      </Text>
+                      <MaterialCommunityIcons name="chevron-right" size={16} color={theme.onSurfaceVariant} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {peopleList.map((person) => {
+                    const isOwedToMe = person.net >= 0;
+                    const initials = person.name
+                      .split(/\s+/)
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((part) => part[0]?.toUpperCase() || '')
+                      .join('');
+                    return (
+                      <TouchableOpacity
+                        key={person.name.toLowerCase()}
+                        onPress={() => setMoneyTab('loans')}
+                        activeOpacity={0.75}
+                        style={[
+                          styles.walletCard,
+                          { backgroundColor: theme.cardBg, borderColor: theme.divider },
+                          M3Elevation.level1,
+                        ]}
+                      >
+                        <View style={styles.walletCardTop}>
+                          <View
+                            style={[
+                              styles.walletIconCircle,
+                              {
+                                backgroundColor: isOwedToMe
+                                  ? theme.successContainer
+                                  : theme.errorContainer,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 14,
+                                fontWeight: '800',
+                                color: isOwedToMe
+                                  ? theme.onSuccessContainer
+                                  : theme.onErrorContainer,
+                              }}
+                            >
+                              {initials || '?'}
+                            </Text>
+                          </View>
+                          <View style={styles.walletDetails}>
+                            <Text style={[styles.walletName, { color: theme.onSurface }]}>
+                              {person.name}
+                            </Text>
+                            <Text style={[styles.walletCurrencyBadge, { color: theme.onSurfaceVariant }]}>
+                              {isOwedToMe ? 'Owes you' : 'You owe'} • {person.openCount}{' '}
+                              {person.openCount === 1 ? 'open loan' : 'open loans'}
+                            </Text>
+                          </View>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <Text
+                              style={{
+                                fontSize: 15,
+                                fontWeight: '800',
+                                color: isOwedToMe ? theme.success : theme.error,
+                              }}
+                            >
+                              {isOwedToMe ? '+' : '-'}
+                              {formatCurrency(Math.abs(person.net), person.currency)}
+                            </Text>
+                            <Text style={{ fontSize: 10.5, color: theme.onSurfaceVariant }}>
+                              Tap to settle
+                            </Text>
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              );
+            })()}
+
             {/* PERSONAL FUNDRAISING & UNTRACKED CATEGORY GOALS */}
             {(() => {
-              const untrackedCats = categories.filter((c) => c.exclude_from_analytics);
+              const untrackedCats = categories.filter(
+                (c) => c.exclude_from_analytics && c.id !== 'cat-loans-out' && c.id !== 'cat-loans-in'
+              );
               if (untrackedCats.length === 0) return null;
               return (
                 <View style={{ marginTop: 10 }}>

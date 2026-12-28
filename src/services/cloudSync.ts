@@ -370,6 +370,7 @@ export const performFullBidirectionalSync = async (uid: string): Promise<{ pulle
     );
 
     const writeOps: { ref: ReturnType<typeof doc>; data: Record<string, any> }[] = [];
+    const prevSyncIso = getLastCloudSyncAt() || '';
 
     isApplyingRemote = true;
     try {
@@ -404,9 +405,10 @@ export const performFullBidirectionalSync = async (uid: string): Promise<{ pulle
               : typeof local?.created_at === 'string'
                 ? local.created_at
                 : '';
+          const remoteIsFromThisDevice = remote._deviceId === deviceId;
 
           if (remote.deleted === true) {
-            if (local && (!localUpdated || remoteUpdated >= localUpdated)) {
+            if (local && !remoteIsFromThisDevice && (!localUpdated || remoteUpdated >= localUpdated)) {
               deleteRowFromSQLite(spec, pk);
               localByPk.delete(pk);
               pulled++;
@@ -422,7 +424,17 @@ export const performFullBidirectionalSync = async (uid: string): Promise<{ pulle
             const localHash = canonicalRowHash(local, spec.columns);
             const remoteHash = canonicalRowHash(remote, spec.columns);
             if (localHash !== remoteHash) {
-              if (remoteUpdated && (!localUpdated || remoteUpdated >= localUpdated)) {
+              // Never let an older copy written by THIS same device overwrite newer local SQLite data.
+              // For tables without an updated_at column (e.g. wallets), only accept a remote update
+              // if it came from ANOTHER device after our last sync.
+              const remoteWins =
+                !remoteIsFromThisDevice &&
+                Boolean(remoteUpdated) &&
+                (localUpdated
+                  ? remoteUpdated > localUpdated
+                  : !prevSyncIso || remoteUpdated > prevSyncIso);
+
+              if (remoteWins) {
                 upsertRowIntoSQLite(spec, remote);
                 localByPk.set(pk, remote);
                 pulled++;
@@ -430,7 +442,7 @@ export const performFullBidirectionalSync = async (uid: string): Promise<{ pulle
                 // Local is newer -> push local
                 const payload = {
                   ...sanitizeForFirestore(local, spec.columns),
-                  updated_at: localUpdated || nowIso,
+                  updated_at: nowIso,
                   _deviceId: deviceId,
                   deleted: false,
                 };

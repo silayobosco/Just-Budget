@@ -239,6 +239,13 @@ interface BudgetContextType {
   updateCurrentCycleTarget: (type: 'budget' | 'income', amount: number) => Promise<void>;
   deleteBudgetCycle: (id: string) => Promise<void>;
   setActiveBudgetCycle: (id: string) => Promise<void>;
+  endCurrentCycleEarly: (params: {
+    cutoff: 'today' | 'yesterday';
+    newEndDate?: string;
+    targetBudget?: number;
+    targetIncome?: number;
+    regularBehavior?: 'custom' | 'shift_start_day';
+  }) => Promise<void>;
   setBudgetLimit: (params: {
     scope: BudgetScope;
     category_id?: string;
@@ -432,8 +439,17 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
           db.runSync(`UPDATE budget_cycles SET is_active = 0`);
           if (regCycle) {
-            db.runSync(`UPDATE budget_cycles SET is_active = 1 WHERE id = ?`, [regCycle.id]);
-            cycle = { ...regCycle, is_active: true };
+            db.runSync(
+              `UPDATE budget_cycles SET name = ?, start_date = ?, end_date = ?, is_active = 1 WHERE id = ?`,
+              [reg.name, reg.startDate, reg.endDate, regCycle.id]
+            );
+            cycle = {
+              ...regCycle,
+              name: reg.name,
+              start_date: reg.startDate,
+              end_date: reg.endDate,
+              is_active: true,
+            };
           } else {
             const bVal = newSettings.cycle_default_budget ?? null;
             const iVal = newSettings.cycle_default_income ?? null;
@@ -2392,6 +2408,161 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     await loadData();
   };
 
+  const endCurrentCycleEarly = async (params: {
+    cutoff: 'today' | 'yesterday';
+    newEndDate?: string;
+    targetBudget?: number;
+    targetIncome?: number;
+    regularBehavior?: 'custom' | 'shift_start_day';
+  }) => {
+    const db = getDB();
+    const toYMD = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const now = new Date();
+    const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
+    const yesterdayDate = new Date(todayDate);
+    yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+    const tomorrowDate = new Date(todayDate);
+    tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+
+    const todayStr = toYMD(todayDate);
+    const yesterdayStr = toYMD(yesterdayDate);
+    const tomorrowStr = toYMD(tomorrowDate);
+
+    const active =
+      currentCycle ||
+      db.getFirstSync<BudgetCycle>(`SELECT * FROM budget_cycles WHERE is_active = 1 LIMIT 1`);
+    if (!active) return;
+
+    const effectiveCutoff: 'today' | 'yesterday' =
+      params.cutoff === 'yesterday' && yesterdayStr >= active.start_date ? 'yesterday' : 'today';
+
+    const closedEndDate = effectiveCutoff === 'today' ? todayStr : yesterdayStr;
+    const newStartDate = effectiveCutoff === 'today' ? tomorrowStr : todayStr;
+
+    // Stay in Regular Calendar mode by moving cycle_month_start_day to the new start day
+    if (
+      params.regularBehavior === 'shift_start_day' &&
+      (settings.cycle_mode === 'regular' || active.id.startsWith('cycle-reg-'))
+    ) {
+      const newStartDay = Math.min(31, Math.max(1, parseInt(newStartDate.split('-')[2], 10) || 1));
+      db.runSync(`INSERT OR REPLACE INTO settings (key, value) VALUES ('cycle_mode', 'regular')`);
+      db.runSync(`INSERT OR REPLACE INTO settings (key, value) VALUES ('cycle_month_start_day', ?)`, [
+        String(newStartDay),
+      ]);
+      setSelectedCalendarCycle(null);
+      await loadData();
+      return;
+    }
+
+    let resolvedNewEndDate = params.newEndDate;
+    if (!resolvedNewEndDate || resolvedNewEndDate < newStartDate) {
+      const [ny, nm, nd] = newStartDate.split('-').map(Number);
+      const nextMonth = new Date(ny, nm, nd, 12, 0, 0);
+      nextMonth.setDate(nextMonth.getDate() - 1);
+      resolvedNewEndDate = toYMD(nextMonth);
+    }
+
+    const defaultBudget =
+      params.targetBudget ??
+      (settings.cycle_target_mode === 'inherit'
+        ? settings.cycle_default_budget ?? active.target_budget
+        : active.target_budget ?? settings.cycle_default_budget);
+    const defaultIncome =
+      params.targetIncome ??
+      (settings.cycle_target_mode === 'inherit'
+        ? settings.cycle_default_income ?? active.target_income
+        : active.target_income ?? settings.cycle_default_income);
+
+    const nowMs = Date.now();
+    const closedName = formatCycleDateRange(active.start_date, closedEndDate);
+    const newName = formatCycleDateRange(newStartDate, resolvedNewEndDate);
+
+    // If currently in regular mode, switch to custom periods and preserve past regular months that have transactions
+    if (settings.cycle_mode === 'regular' || active.id.startsWith('cycle-reg-')) {
+      const startDay = settings.cycle_month_start_day || 1;
+      for (let offset = -6; offset <= -1; offset++) {
+        const ref = new Date(now.getFullYear(), now.getMonth() + offset, startDay);
+        const reg = getRegularCycleDates(startDay, ref);
+        if (reg.endDate >= active.start_date) continue;
+
+        const txCount = db.getFirstSync<{ cnt: number }>(
+          `SELECT COUNT(*) as cnt FROM transactions WHERE date >= ? AND date <= ?`,
+          [reg.startDate, reg.endDate]
+        );
+        if ((txCount?.cnt || 0) > 0) {
+          const existingCustom = db.getFirstSync<{ id: string }>(
+            `SELECT id FROM budget_cycles WHERE id NOT LIKE 'cycle-reg-%' AND start_date = ? AND end_date = ? LIMIT 1`,
+            [reg.startDate, reg.endDate]
+          );
+          if (!existingCustom) {
+            const existingReg = db.getFirstSync<BudgetCycle>(
+              `SELECT * FROM budget_cycles WHERE id = ? LIMIT 1`,
+              [`cycle-reg-${reg.startDate}`]
+            );
+            db.runSync(
+              `INSERT OR IGNORE INTO budget_cycles (id, name, start_date, end_date, target_budget, target_income, is_active) VALUES (?, ?, ?, ?, ?, ?, 0)`,
+              [
+                `cycle-migrated-${reg.startDate}`,
+                existingReg?.name || reg.name,
+                reg.startDate,
+                reg.endDate,
+                existingReg?.target_budget ?? settings.cycle_default_budget ?? null,
+                existingReg?.target_income ?? settings.cycle_default_income ?? null,
+              ]
+            );
+          }
+        }
+      }
+
+      db.runSync(`INSERT OR REPLACE INTO settings (key, value) VALUES ('cycle_mode', 'custom')`);
+      db.runSync(`UPDATE budget_cycles SET is_active = 0`);
+
+      // Save the closed cycle as a custom cycle record
+      const closedId = `cycle-${nowMs}`;
+      db.runSync(
+        `INSERT INTO budget_cycles (id, name, start_date, end_date, target_budget, target_income, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          closedId,
+          closedName,
+          active.start_date,
+          closedEndDate,
+          active.target_budget ?? null,
+          active.target_income ?? null,
+          effectiveCutoff === 'today' ? 1 : 0,
+        ]
+      );
+    } else {
+      // Already in custom mode: trim the current cycle's end date
+      if (effectiveCutoff === 'yesterday') {
+        db.runSync(`UPDATE budget_cycles SET is_active = 0`);
+      }
+      db.runSync(
+        `UPDATE budget_cycles SET name = ?, end_date = ?, is_active = ? WHERE id = ?`,
+        [closedName, closedEndDate, effectiveCutoff === 'today' ? 1 : 0, active.id]
+      );
+    }
+
+    // Create the new cycle
+    const newCycleId = `cycle-${nowMs + 1}`;
+    db.runSync(
+      `INSERT INTO budget_cycles (id, name, start_date, end_date, target_budget, target_income, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        newCycleId,
+        newName,
+        newStartDate,
+        resolvedNewEndDate,
+        defaultBudget ?? null,
+        defaultIncome ?? null,
+        effectiveCutoff === 'yesterday' ? 1 : 0,
+      ]
+    );
+
+    setSelectedCalendarCycle(null);
+    await loadData();
+  };
+
   const updateSettings = async (newSettings: Partial<AppSettings>) => {
     const db = getDB();
     if (newSettings.base_currency) {
@@ -2735,6 +2906,7 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateCurrentCycleTarget,
         deleteBudgetCycle,
         setActiveBudgetCycle,
+        endCurrentCycleEarly,
         setBudgetLimit,
         deleteBudgetLimit,
         updateSettings,

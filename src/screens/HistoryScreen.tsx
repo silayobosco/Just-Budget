@@ -13,6 +13,7 @@ import {
   NativeScrollEvent,
   Animated,
   Pressable,
+  Vibration,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useBudget } from '../context/BudgetContext';
@@ -21,6 +22,7 @@ import { formatCurrency, formatCycleDateRange, getRegularCycleDates, formatTypin
 import { getProjectedBillOccurrences, BillOccurrence } from '../utils/recurring';
 import { DateRangePickerModal } from '../components/DateRangePickerModal';
 import { CycleModeSwitcherModal } from '../components/CycleModeSwitcherModal';
+import { EndCycleEarlyModal } from '../components/EndCycleEarlyModal';
 import { SwipeableRow } from '../components/SwipeableRow';
 import { TransactionDetailModal } from '../components/TransactionDetailModal';
 import { TransactionDetailsModal } from '../components/TransactionDetailsModal';
@@ -102,6 +104,9 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
 
   // Daily Allowance Breakdown Modal State (Triggered on Tap of Available for Today Amount)
   const [allowanceDetailVisible, setAllowanceDetailVisible] = useState<boolean>(false);
+
+  // End Cycle Early Modal State (Triggered on Long-Press of Current Cycle Summary Banner)
+  const [endCycleModalTarget, setEndCycleModalTarget] = useState<BudgetCycle | null>(null);
 
   // Unified History Search & Filter States
   const [filtersExpanded, setFiltersExpanded] = useState<boolean>(false);
@@ -941,8 +946,8 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
           (b) => b.is_active !== false && b.next_due_date && b.next_due_date >= c.start_date && b.next_due_date <= c.end_date
         );
 
-        // ONLY show if there was transaction registered or bill scheduled (or if there are no transactions at all in the app, show current cycle)
-        if (!hasTransactions && !hasBillsInCycle && !(isCurrent && transactions.length === 0)) {
+        // Show if there is a transaction or bill scheduled, or always show the current active cycle
+        if (!hasTransactions && !hasBillsInCycle && !isCurrent) {
           return null;
         }
 
@@ -2475,8 +2480,18 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
                 M3Elevation.level1,
               ]}
               onPress={() => handleOpenCycleAnalytics(group.cycle)}
+              onLongPress={
+                group.isCurrent
+                  ? () => {
+                      Vibration.vibrate(25);
+                      setEndCycleModalTarget(group.cycle);
+                    }
+                  : undefined
+              }
+              delayLongPress={450}
               activeOpacity={0.75}
               accessibilityLabel={`Open Analysis for cycle ${group.displayName}`}
+              accessibilityHint={group.isCurrent ? 'Hold to end this cycle early and start a new one' : undefined}
             >
               <View style={styles.cycleGroupHeaderLeft}>
                 <View
@@ -2528,6 +2543,7 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
                   <Text style={[styles.cycleGroupMetaText, { color: theme.onSurfaceVariant }]}>
                     Spent: {formatCurrency(group.cycleSpent, curr)}
                     {group.cycleIncome > 0 && ` • Income: ${formatCurrency(group.cycleIncome, curr)}`}
+                    {group.isCurrent && ' • Hold to end early'}
                   </Text>
                 </View>
               </View>
@@ -2563,6 +2579,13 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
       <CycleModeSwitcherModal
         visible={modeSwitcherVisible}
         onClose={() => setModeSwitcherVisible(false)}
+      />
+
+      {/* END CYCLE EARLY MODAL (HOLD CURRENT CYCLE SUMMARY BANNER) */}
+      <EndCycleEarlyModal
+        visible={Boolean(endCycleModalTarget)}
+        cycle={endCycleModalTarget}
+        onClose={() => setEndCycleModalTarget(null)}
       />
 
       {/* VISUAL DATE RANGE PICKER (CONNECTING POLYLINE / BAND RANGE PICKER) */}
