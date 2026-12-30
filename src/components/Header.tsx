@@ -2,13 +2,10 @@ import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useBudget } from '../context/BudgetContext';
-import { useAuth } from '../context/AuthContext';
 import { lightTheme, darkTheme, M3Shape } from '../theme';
 import { formatCycleDateRange, formatCurrency } from '../utils/format';
 import { TabType } from './BottomTabs';
 import { CycleModeSwitcherModal } from './CycleModeSwitcherModal';
-import { AccountSyncModal } from './AccountSyncModal';
-import { AiAssistantModal } from './AiAssistantModal';
 
 interface HeaderProps {
   currentTab?: TabType;
@@ -35,11 +32,8 @@ export const Header: React.FC<HeaderProps> = ({
   } = useBudget();
   const isDarkMode = settings.theme_mode === 'dark';
   const theme = isDarkMode ? darkTheme : lightTheme;
-  const { user, syncStatus } = useAuth();
 
   const [modeModalVisible, setModeModalVisible] = useState(false);
-  const [accountModalVisible, setAccountModalVisible] = useState(false);
-  const [aiModalVisible, setAiModalVisible] = useState(false);
 
   const isCalendarTab = currentTab === 'calendar';
   const isRegularMode = settings.cycle_mode === 'regular';
@@ -102,124 +96,44 @@ export const Header: React.FC<HeaderProps> = ({
           </View>
         </View>
 
-        {/* Right Actions: AI Assistant + Cloud Sync indicator + Total Wallets Balance */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <TouchableOpacity
-            onPress={() => setAiModalVisible(true)}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel="Open Just Budget AI Assistant"
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 16,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: theme.primaryContainer,
-              borderWidth: 1,
-              borderColor: theme.primary + '44',
-            }}
-          >
-            <MaterialCommunityIcons
-              name="shimmer"
-              size={16}
-              color={theme.onPrimaryContainer}
-            />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setAccountModalVisible(true)}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel="Account and Cloud Sync"
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 16,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: user
-                ? syncStatus === 'error'
-                  ? theme.errorContainer
-                  : theme.successContainer
-                : theme.pillBg,
-              borderWidth: 1,
-              borderColor: theme.divider,
-            }}
-          >
-            <MaterialCommunityIcons
-              name={
-                !user
-                  ? 'cloud-off-outline'
-                  : syncStatus === 'error'
-                    ? 'cloud-alert'
-                    : syncStatus === 'syncing'
-                      ? 'cloud-sync-outline'
-                      : 'cloud-check-outline'
-              }
-              size={16}
-              color={
-                !user
-                  ? theme.onSurfaceVariant
-                  : syncStatus === 'error'
-                    ? theme.onErrorContainer
-                    : theme.onSuccessContainer
-              }
-            />
-          </TouchableOpacity>
-
-          <TouchableOpacity
+        {/* Right Chip: Total Wallets Balance (Tapping opens Wallets screen across all tabs) */}
+        <TouchableOpacity
+          style={[
+            styles.daysBadge,
+            {
+              backgroundColor: isDarkMode ? 'rgba(99, 102, 241, 0.16)' : theme.primaryContainer,
+              borderColor: isDarkMode ? 'rgba(129, 140, 248, 0.32)' : 'rgba(0, 0, 0, 0.08)',
+            },
+          ]}
+          onPress={() => onNavigateTab?.('wallets')}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Open Wallets Screen"
+        >
+          <MaterialCommunityIcons
+            name={wallets.length === 0 ? 'wallet-plus-outline' : 'wallet-outline'}
+            size={14}
+            color={isDarkMode ? '#A5B4FC' : theme.primary}
+            style={{ marginRight: 4 }}
+          />
+          <Text
             style={[
-              styles.daysBadge,
-              {
-                backgroundColor: isDarkMode ? 'rgba(99, 102, 241, 0.16)' : theme.primaryContainer,
-                borderColor: isDarkMode ? 'rgba(129, 140, 248, 0.32)' : 'rgba(0, 0, 0, 0.08)',
-              },
+              styles.daysBadgeText,
+              { color: isDarkMode ? '#E0E7FF' : theme.onPrimaryContainer, fontWeight: '800' },
             ]}
-            onPress={() => onNavigateTab?.('wallets')}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel="Open Wallets Screen"
+            numberOfLines={1}
           >
-            <MaterialCommunityIcons
-              name={wallets.length === 0 ? 'wallet-plus-outline' : 'wallet-outline'}
-              size={14}
-              color={isDarkMode ? '#A5B4FC' : theme.primary}
-              style={{ marginRight: 4 }}
-            />
-            <Text
-              style={[
-                styles.daysBadgeText,
-                { color: isDarkMode ? '#E0E7FF' : theme.onPrimaryContainer, fontWeight: '800' },
-              ]}
-              numberOfLines={1}
-            >
-              {wallets.length === 0
-                ? '+ Add Wallet'
-                : formatCurrency(totalConvertedBalance, settings.base_currency)}
-            </Text>
-          </TouchableOpacity>
-        </View>
+            {wallets.length === 0
+              ? '+ Add Wallet'
+              : formatCurrency(totalConvertedBalance, settings.base_currency)}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {/* Cycle Mode Switcher Modal (Opened when tapping cycle type in calendar page) */}
       <CycleModeSwitcherModal
         visible={modeModalVisible}
         onClose={() => setModeModalVisible(false)}
-      />
-
-      {/* Account & Real-Time Cloud Sync Modal */}
-      <AccountSyncModal
-        visible={accountModalVisible}
-        theme={theme}
-        onClose={() => setAccountModalVisible(false)}
-      />
-
-      {/* Just Budget AI Assistant Modal */}
-      <AiAssistantModal
-        visible={aiModalVisible}
-        theme={theme}
-        onClose={() => setAiModalVisible(false)}
       />
     </View>
   );

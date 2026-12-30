@@ -29,6 +29,7 @@ import { DateRangePickerModal } from '../components/DateRangePickerModal';
 import { CycleModeSwitcherModal } from '../components/CycleModeSwitcherModal';
 import { OverdueBillReminderBanner } from '../components/OverdueBillReminderBanner';
 import { SmsEditOptions, SmsImportModal } from '../components/SmsImportModal';
+import { AiAssistantModal } from '../components/AiAssistantModal';
 import { ExpensePaidBy } from '../components/transaction/formConfig';
 import { ParsedMnoTransaction } from '../services/mnoParser';
 import { extractMerchantKeyword } from '../services/mnoCategorizer';
@@ -224,6 +225,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [prefilledOnBehalfOfPerson, setPrefilledOnBehalfOfPerson] = useState<string | undefined>(undefined);
   const [prefilledSettleDebtIds, setPrefilledSettleDebtIds] = useState<string[] | undefined>(undefined);
   const [smsImportModalVisible, setSmsImportModalVisible] = useState<boolean>(false);
+  const [aiModalVisible, setAiModalVisible] = useState<boolean>(false);
   const [pendingSmsCount, setPendingSmsCount] = useState<number>(0);
   const [editingCapturedNativeIds, setEditingCapturedNativeIds] = useState<string[]>([]);
   const [editingSmsSourceItem, setEditingSmsSourceItem] = useState<ParsedMnoTransaction | null>(null);
@@ -2813,6 +2815,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
         </TouchableOpacity>
       </Animated.View>
 
+      {/* AI ASSISTANT MINI FAB (STACKED ABOVE MAIN FAB AT BOTTOM RIGHT) */}
+      {!isFabOpen && (
+        <TouchableOpacity
+          style={[
+            styles.fabAiBtn,
+            {
+              backgroundColor: theme.primaryContainer,
+              borderColor: theme.primary + '55',
+            },
+            M3Elevation.level3,
+          ]}
+          onPress={() => setAiModalVisible(true)}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Open Just Budget AI Assistant"
+        >
+          <MaterialCommunityIcons name="shimmer" size={22} color={theme.onPrimaryContainer} />
+        </TouchableOpacity>
+      )}
+
       {/* FLOATING ACTION BUTTON (BOTTOM RIGHT) */}
       <TouchableOpacity
         style={[
@@ -3186,6 +3208,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           setPrefilledTaxAmount(item.tax_amount);
           setDetailsModalVisible(true);
         }}
+      />
+
+      {/* JUST BUDGET AI ASSISTANT MODAL */}
+      <AiAssistantModal
+        visible={aiModalVisible}
+        theme={theme}
+        onClose={() => setAiModalVisible(false)}
       />
 
       {/* NEW CUSTOM QUICK SHORTCUT MODAL */}
@@ -4687,6 +4716,18 @@ const styles = StyleSheet.create({
   fabRecordBadgeText: {
     fontSize: 10.5,
     fontWeight: '800',
+  },
+  fabAiBtn: {
+    position: 'absolute',
+    right: 23,
+    bottom: 84,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 99,
   },
   fabMainBtn: {
     position: 'absolute',
