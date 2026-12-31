@@ -864,7 +864,7 @@ export const AnalyticsFilterModal: React.FC<AnalyticsFilterModalProps> = ({
   );
 };
 
-export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void }> = ({ onNavigateTab }) => {
+export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void; onOpenAi?: () => void }> = ({ onNavigateTab, onOpenAi }) => {
   const insets = useSafeAreaInsets();
   const {
     settings,
@@ -3786,6 +3786,26 @@ export const AnalyticsScreen: React.FC<{ onNavigateTab?: (tab: TabType) => void 
         </TouchableOpacity>
       </Animated.View>
 
+      {/* AI ASSISTANT MINI FAB (STACKED ABOVE MAIN FAB AT BOTTOM RIGHT) */}
+      {!isFabOpen && onOpenAi && (
+        <TouchableOpacity
+          style={[
+            styles.fabAiBtn,
+            {
+              backgroundColor: theme.primaryContainer,
+              borderColor: theme.primary + '55',
+            },
+            M3Elevation.level3,
+          ]}
+          onPress={onOpenAi}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Open Just Budget AI Assistant"
+        >
+          <MaterialCommunityIcons name="shimmer" size={22} color={theme.onPrimaryContainer} />
+        </TouchableOpacity>
+      )}
+
       {/* FLOATING ACTION BUTTON (BOTTOM RIGHT) */}
       <TouchableOpacity
         style={[
@@ -4691,6 +4711,18 @@ const styles = StyleSheet.create({
   fabRecordBadgeText: {
     fontSize: 10.5,
     fontWeight: '800',
+  },
+  fabAiBtn: {
+    position: 'absolute',
+    right: 23,
+    bottom: 84,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 99,
   },
   fabMainBtn: {
     position: 'absolute',

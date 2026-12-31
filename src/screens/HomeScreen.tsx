@@ -29,7 +29,6 @@ import { DateRangePickerModal } from '../components/DateRangePickerModal';
 import { CycleModeSwitcherModal } from '../components/CycleModeSwitcherModal';
 import { OverdueBillReminderBanner } from '../components/OverdueBillReminderBanner';
 import { SmsEditOptions, SmsImportModal } from '../components/SmsImportModal';
-import { AiAssistantModal } from '../components/AiAssistantModal';
 import { ExpensePaidBy } from '../components/transaction/formConfig';
 import { ParsedMnoTransaction } from '../services/mnoParser';
 import { extractMerchantKeyword } from '../services/mnoCategorizer';
@@ -61,9 +60,10 @@ export const evaluateMathExpression = (expr: string): number => {
 
 interface HomeScreenProps {
   onNavigateTab?: (tab: TabType) => void;
+  onOpenAi?: () => void;
 }
 
-export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
+export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab, onOpenAi }) => {
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
 
   // Responsive device tiers
@@ -225,7 +225,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
   const [prefilledOnBehalfOfPerson, setPrefilledOnBehalfOfPerson] = useState<string | undefined>(undefined);
   const [prefilledSettleDebtIds, setPrefilledSettleDebtIds] = useState<string[] | undefined>(undefined);
   const [smsImportModalVisible, setSmsImportModalVisible] = useState<boolean>(false);
-  const [aiModalVisible, setAiModalVisible] = useState<boolean>(false);
   const [pendingSmsCount, setPendingSmsCount] = useState<number>(0);
   const [editingCapturedNativeIds, setEditingCapturedNativeIds] = useState<string[]>([]);
   const [editingSmsSourceItem, setEditingSmsSourceItem] = useState<ParsedMnoTransaction | null>(null);
@@ -2816,7 +2815,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
       </Animated.View>
 
       {/* AI ASSISTANT MINI FAB (STACKED ABOVE MAIN FAB AT BOTTOM RIGHT) */}
-      {!isFabOpen && (
+      {!isFabOpen && onOpenAi && (
         <TouchableOpacity
           style={[
             styles.fabAiBtn,
@@ -2826,7 +2825,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
             },
             M3Elevation.level3,
           ]}
-          onPress={() => setAiModalVisible(true)}
+          onPress={onOpenAi}
           activeOpacity={0.85}
           accessibilityRole="button"
           accessibilityLabel="Open Just Budget AI Assistant"
@@ -3208,13 +3207,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigateTab }) => {
           setPrefilledTaxAmount(item.tax_amount);
           setDetailsModalVisible(true);
         }}
-      />
-
-      {/* JUST BUDGET AI ASSISTANT MODAL */}
-      <AiAssistantModal
-        visible={aiModalVisible}
-        theme={theme}
-        onClose={() => setAiModalVisible(false)}
       />
 
       {/* NEW CUSTOM QUICK SHORTCUT MODAL */}

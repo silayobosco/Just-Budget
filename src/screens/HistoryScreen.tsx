@@ -32,9 +32,10 @@ import { Transaction, BudgetCycle, TransactionType, BillFrequency, RecurrenceEnd
 
 interface CalendarScreenProps {
   onNavigateTab?: (tab: any) => void;
+  onOpenAi?: () => void;
 }
 
-export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab }) => {
+export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab, onOpenAi }) => {
   const {
     settings,
     currentCycle,
@@ -2930,6 +2931,26 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ onNavigateTab })
         </TouchableOpacity>
       </Animated.View>
 
+      {/* AI ASSISTANT MINI FAB (STACKED ABOVE MAIN FAB AT BOTTOM RIGHT) */}
+      {!isFabOpen && onOpenAi && (
+        <TouchableOpacity
+          style={[
+            styles.fabAiBtn,
+            {
+              backgroundColor: theme.primaryContainer,
+              borderColor: theme.primary + '55',
+            },
+            M3Elevation.level3,
+          ]}
+          onPress={onOpenAi}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Open Just Budget AI Assistant"
+        >
+          <MaterialCommunityIcons name="shimmer" size={22} color={theme.onPrimaryContainer} />
+        </TouchableOpacity>
+      )}
+
       {/* FLOATING ACTION BUTTON (BOTTOM RIGHT) */}
       <TouchableOpacity
         style={[
@@ -4014,6 +4035,18 @@ const styles = StyleSheet.create({
   fabRecordBadgeText: {
     fontSize: 10.5,
     fontWeight: '800',
+  },
+  fabAiBtn: {
+    position: 'absolute',
+    right: 23,
+    bottom: 84,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 99,
   },
   fabMainBtn: {
     position: 'absolute',
