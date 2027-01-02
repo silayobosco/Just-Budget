@@ -29,6 +29,9 @@ import {
   IouAction,
   validateForm,
 } from './formConfig';
+import type { SimplePhoneContact } from './ContactPickerModal';
+
+let cachedPhoneContacts: SimplePhoneContact[] | null = null;
 
 export interface SaveTransactionPayload {
   amount: number;
@@ -238,6 +241,10 @@ export function useTransactionForm({
   const [calendarVisible, setCalendarVisible] = useState<boolean>(false);
   const [clockVisible, setClockVisible] = useState<boolean>(false);
   const [currencyPickerVisible, setCurrencyPickerVisible] = useState<boolean>(false);
+  const [contactPickerVisible, setContactPickerVisible] = useState<boolean>(false);
+  const [phoneContacts, setPhoneContacts] = useState<SimplePhoneContact[]>(cachedPhoneContacts || []);
+  const [loadingContacts, setLoadingContacts] = useState<boolean>(false);
+  const contactPickCallbackRef = useRef<((name: string) => void) | null>(null);
   const [autoOffsetOnSave, setAutoOffsetOnSave] = useState<boolean>(false);
   const [offsetTargetDebtIds, setOffsetTargetDebtIds] = useState<string[]>([]);
   const offsetTargetDebtId = offsetTargetDebtIds[0] || null;
@@ -354,8 +361,12 @@ export function useTransactionForm({
     setSplitEnabled(false);
     setExpenseSource(initialExpenseSource || 'wallet');
     setOnBehalfOfPerson(initialOnBehalfOfPerson || '');
-    setSplitIncludeMe(!initialIouMode);
-    setSplitPeople([]);
+    setSplitIncludeMe(!initialIouMode && initialExpenseSource !== 'on_behalf_of');
+    setSplitPeople(
+      initialExpenseSource === 'on_behalf_of' && initialOnBehalfOfPerson?.trim()
+        ? [{ name: initialOnBehalfOfPerson.trim() }]
+        : []
+    );
     setSplitPersonInput('');
     if (initialSettleDebtIds && initialSettleDebtIds.length > 0) {
       setSettleIouEnabled(true);
@@ -424,12 +435,12 @@ export function useTransactionForm({
       setIouPersonName(cleanName);
     }
 
-    // Requirement 9: for a new expense, do not auto-open wallet sheet; focus Amount instead.
+    // Focus flow on open:
+    // - Editing: keep sheets collapsed and focus Amount
+    // - New Loan / Transfer: open Wallet
+    // - New Expense / Income: if Category is already picked (from step 1), expand Wallet immediately;
+    //   otherwise expand Category first.
     if (isEditing) {
-      setActiveSheet(null);
-      const timer = setTimeout(focusAmountInput, 150);
-      return () => clearTimeout(timer);
-    } else if (!initialIouMode && defaultTxType === 'expense') {
       setActiveSheet(null);
       const timer = setTimeout(focusAmountInput, 150);
       return () => clearTimeout(timer);
@@ -438,9 +449,7 @@ export function useTransactionForm({
     } else if (!initialCategoryId) {
       setActiveSheet('category');
     } else {
-      setActiveSheet(null);
-      const timer = setTimeout(focusAmountInput, 150);
-      return () => clearTimeout(timer);
+      setActiveSheet('wallet');
     }
   }, [
     visible,
@@ -790,6 +799,54 @@ export function useTransactionForm({
     if (!rawName) setSplitPersonInput('');
   };
 
+  const loadPhoneContactsInApp = async (forceRefresh = false) => {
+    if (!forceRefresh && cachedPhoneContacts && cachedPhoneContacts.length > 0) {
+      setPhoneContacts(cachedPhoneContacts);
+      return;
+    }
+    setLoadingContacts(true);
+    try {
+      const raw = await Contacts.Contact.getAllDetails(
+        [
+          Contacts.ContactField.FULL_NAME,
+          Contacts.ContactField.GIVEN_NAME,
+          Contacts.ContactField.FAMILY_NAME,
+          Contacts.ContactField.COMPANY,
+          Contacts.ContactField.PHONES,
+        ],
+        { sortOrder: Contacts.ContactsSortOrder.GivenName }
+      );
+      const seen = new Set<string>();
+      const list: SimplePhoneContact[] = [];
+      for (let i = 0; i < raw.length; i++) {
+        const c = raw[i] as any;
+        const name = (
+          c.fullName?.trim() ||
+          [c.givenName, c.familyName].filter(Boolean).join(' ').trim() ||
+          c.company?.trim() ||
+          ''
+        ).trim();
+        if (!name) continue;
+        const phone = Array.isArray(c.phones) && c.phones[0]?.number ? String(c.phones[0].number).trim() : undefined;
+        const dedupeKey = `${name.toLowerCase()}|${phone || ''}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        list.push({
+          id: String(c.id || `c-${i}`),
+          name,
+          phone,
+        });
+      }
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      cachedPhoneContacts = list;
+      setPhoneContacts(list);
+    } catch (err: any) {
+      Alert.alert('Contacts Unavailable', err?.message || 'Could not load contacts.');
+    } finally {
+      setLoadingContacts(false);
+    }
+  };
+
   const handlePickFromContacts = async (onPicked?: ((name: string) => void) | unknown) => {
     try {
       const { status, canAskAgain } = await Contacts.requestPermissionsAsync();
@@ -806,32 +863,27 @@ export function useTransactionForm({
         );
         return;
       }
-      const contact = await Contacts.Contact.presentPicker();
-      if (contact) {
-        let displayName = (await contact.getFullName())?.trim() || '';
-        if (!displayName) {
-          const details = await contact.getDetails([
-            Contacts.ContactField.GIVEN_NAME,
-            Contacts.ContactField.FAMILY_NAME,
-            Contacts.ContactField.COMPANY,
-          ]);
-          displayName =
-            [details.givenName, details.familyName].filter(Boolean).join(' ').trim() ||
-            details.company?.trim() ||
-            '';
-        }
-        if (displayName) {
-          animateLayout();
-          if (typeof onPicked === 'function') {
-            onPicked(displayName);
-          } else {
-            handleAddSplitPerson(displayName);
-            setIouPersonName(displayName);
-          }
-        }
-      }
+      Keyboard.dismiss();
+      contactPickCallbackRef.current = typeof onPicked === 'function' ? (onPicked as (name: string) => void) : null;
+      setContactPickerVisible(true);
+      await loadPhoneContactsInApp(false);
     } catch (err: any) {
       Alert.alert('Contacts Unavailable', err?.message || 'Could not open contacts picker.');
+    }
+  };
+
+  const handleSelectPhoneContact = (displayName: string) => {
+    setContactPickerVisible(false);
+    const cb = contactPickCallbackRef.current;
+    contactPickCallbackRef.current = null;
+    if (displayName) {
+      animateLayout();
+      if (cb) {
+        cb(displayName);
+      } else {
+        handleAddSplitPerson(displayName);
+        setIouPersonName(displayName);
+      }
     }
   };
 
@@ -1176,14 +1228,20 @@ export function useTransactionForm({
 
       // Expense On Behalf Of (Pass-Through Spending)
       if (formKind === 'expense' && expenseSource === 'on_behalf_of') {
-        const cleanPerson = onBehalfOfPerson.trim();
-        const lowerPerson = cleanPerson.toLowerCase();
+        const fallbackName = splitPersonInput.trim() || onBehalfOfPerson.trim();
+        const resolvedParticipants =
+          splitPeople.length > 0
+            ? splitSummary.resolved
+            : fallbackName
+              ? [{ name: fallbackName, share: parsed }]
+              : [];
+        const namesLabel = resolvedParticipants.map((p) => p.name).join(', ');
         const existingNote = note.trim();
         const taggedNote = existingNote
-          ? existingNote.toLowerCase().includes(lowerPerson)
+          ? namesLabel && existingNote.toLowerCase().includes(namesLabel.toLowerCase())
             ? existingNote
-            : `${existingNote} (On behalf of ${cleanPerson})`
-          : `On behalf of ${cleanPerson}`;
+            : `${existingNote} (On behalf of ${namesLabel})`
+          : `On behalf of ${namesLabel}`;
         const fallbackCatId =
           selectedCategoryId ||
           (categories.some((c) => c.id === 'cat-loans-out') ? 'cat-loans-out' : undefined);
@@ -1208,41 +1266,46 @@ export function useTransactionForm({
             ? initialTransactionId
             : getLastCreatedTransactionId() || undefined;
 
-        const matchingBorrowed = debts
-          .filter(
-            (d) =>
-              d.type === 'borrowed' &&
-              d.status !== 'settled' &&
-              d.person_name.trim().toLowerCase() === lowerPerson
-          )
-          .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+        for (const participant of resolvedParticipants) {
+          if (participant.share <= 0.009) continue;
+          const cleanPerson = participant.name.trim();
+          const lowerPerson = cleanPerson.toLowerCase();
+          const matchingBorrowed = debts
+            .filter(
+              (d) =>
+                d.type === 'borrowed' &&
+                d.status !== 'settled' &&
+                d.person_name.trim().toLowerCase() === lowerPerson
+            )
+            .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
 
-        let remainingToApply = parsed;
-        for (const d of matchingBorrowed) {
-          if (remainingToApply <= 0.009) break;
-          const dRem = Math.max(0, (d.amount || 0) - (d.paid_amount || 0));
-          const applyAmt = Math.min(remainingToApply, dRem);
-          if (applyAmt > 0.009) {
-            await recordDebtPayment(d.id, applyAmt, {
-              recordExcessAsCredit: false,
-              transactionId: originTxId,
-              disableSpillover: true,
-            });
-            remainingToApply = Math.max(0, Math.round((remainingToApply - applyAmt) * 100) / 100);
+          let remainingToApply = participant.share;
+          for (const d of matchingBorrowed) {
+            if (remainingToApply <= 0.009) break;
+            const dRem = Math.max(0, (d.amount || 0) - (d.paid_amount || 0));
+            const applyAmt = Math.min(remainingToApply, dRem);
+            if (applyAmt > 0.009) {
+              await recordDebtPayment(d.id, applyAmt, {
+                recordExcessAsCredit: false,
+                transactionId: originTxId,
+                disableSpillover: true,
+              });
+              remainingToApply = Math.max(0, Math.round((remainingToApply - applyAmt) * 100) / 100);
+            }
           }
-        }
 
-        if (remainingToApply > 0.009) {
-          await addDebt({
-            type: 'lent',
-            person_name: cleanPerson,
-            amount: remainingToApply,
-            currency,
-            date: dateStr,
-            wallet_id: selectedWalletId,
-            origin_transaction_id: originTxId,
-            note: existingNote || `Bought on behalf of ${cleanPerson}`,
-          });
+          if (remainingToApply > 0.009) {
+            await addDebt({
+              type: 'lent',
+              person_name: cleanPerson,
+              amount: remainingToApply,
+              currency,
+              date: dateStr,
+              wallet_id: selectedWalletId,
+              origin_transaction_id: originTxId,
+              note: existingNote || `Bought on behalf of ${cleanPerson}`,
+            });
+          }
         }
 
         onClose();
@@ -1698,6 +1761,12 @@ export function useTransactionForm({
     setClockVisible,
     currencyPickerVisible,
     setCurrencyPickerVisible,
+    contactPickerVisible,
+    setContactPickerVisible,
+    phoneContacts,
+    loadingContacts,
+    loadPhoneContactsInApp,
+    handleSelectPhoneContact,
     autoOffsetOnSave,
     setAutoOffsetOnSave,
     offsetTargetDebtId,

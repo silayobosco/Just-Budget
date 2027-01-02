@@ -80,52 +80,54 @@ export const PeopleSplitEditor: React.FC<PeopleSplitEditorProps> = ({
 
   return (
     <View style={{ gap: 8 }}>
-      <View
-        style={[
-          styles.iouSplitToggleBox,
-          {
-            borderTopWidth: 0,
-            paddingTop: 0,
-            paddingBottom: 8,
-            borderBottomWidth: StyleSheet.hairlineWidth,
-            borderBottomColor: theme.divider,
-          },
-        ]}
-      >
-        <View style={styles.toggleRow}>
-          <View style={styles.toggleTextCol}>
-            <Text style={[styles.toggleTitle, { color: theme.onSurface, fontSize: 13 }]}>
-              {forExpense ? 'Include me in split' : 'Include my share as Expense'}
-            </Text>
-            <Text style={[styles.toggleSubtitle, { color: theme.onSurfaceVariant }]}>
-              {forExpense
-                ? includeMe
-                  ? 'Your share stays in expense analytics; others become open loans'
-                  : 'Paid 100% for others — full amount becomes open loans'
-                : iouAction === 'borrowed'
-                  ? 'Categorize your expense (e.g. someone paid for your lunch)'
-                  : 'Categorize your part of a shared bill without inflating analytics'}
-            </Text>
-          </View>
-          <Switch
-            value={includeMe}
-            onValueChange={(val) => {
-              animateLayout();
-              if (forExpense) {
-                setSplitIncludeMe(val);
-              } else {
-                setIouIncludeMyShare(val);
-                setSplitIncludeMe(val);
-                if (val && !selectedCategoryId) {
-                  setActiveSheet('category');
+      {!(forExpense && form.expenseSource === 'on_behalf_of') && (
+        <View
+          style={[
+            styles.iouSplitToggleBox,
+            {
+              borderTopWidth: 0,
+              paddingTop: 0,
+              paddingBottom: 8,
+              borderBottomWidth: StyleSheet.hairlineWidth,
+              borderBottomColor: theme.divider,
+            },
+          ]}
+        >
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleTextCol}>
+              <Text style={[styles.toggleTitle, { color: theme.onSurface, fontSize: 13 }]}>
+                {forExpense ? 'Include me in split' : 'Include my share as Expense'}
+              </Text>
+              <Text style={[styles.toggleSubtitle, { color: theme.onSurfaceVariant }]}>
+                {forExpense
+                  ? includeMe
+                    ? 'Your share stays in expense analytics; others become open loans'
+                    : 'Paid 100% for others — full amount becomes open loans'
+                  : iouAction === 'borrowed'
+                    ? 'Categorize your expense (e.g. someone paid for your lunch)'
+                    : 'Categorize your part of a shared bill without inflating analytics'}
+              </Text>
+            </View>
+            <Switch
+              value={includeMe}
+              onValueChange={(val) => {
+                animateLayout();
+                if (forExpense) {
+                  setSplitIncludeMe(val);
+                } else {
+                  setIouIncludeMyShare(val);
+                  setSplitIncludeMe(val);
+                  if (val && !selectedCategoryId) {
+                    setActiveSheet('category');
+                  }
                 }
-              }
-            }}
-            trackColor={{ false: theme.outlineVariant, true: container }}
-            thumbColor={includeMe ? accent : '#f4f3f4'}
-          />
+              }}
+              trackColor={{ false: theme.outlineVariant, true: container }}
+              thumbColor={includeMe ? accent : '#f4f3f4'}
+            />
+          </View>
         </View>
-      </View>
+      )}
 
       {(splitPeople.length > 0 || includeMe) && (
         <View style={{ gap: 6 }}>

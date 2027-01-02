@@ -13,8 +13,8 @@ export type ActiveSheet = 'category' | 'wallet' | 'iou' | null;
  * inapplicable slots are omitted for that formKind.
  */
 export const FORM_FIELDS: Record<FormKind, readonly FormSlotKey[]> = {
-  expense: ['who', 'wallet', 'what', 'amount', 'when', 'splitSettle', 'more'],
-  income: ['wallet', 'what', 'amount', 'when', 'splitSettle', 'more'],
+  expense: ['what', 'who', 'wallet', 'amount', 'when', 'splitSettle', 'more'],
+  income: ['what', 'wallet', 'amount', 'when', 'splitSettle', 'more'],
   transfer: ['wallet', 'amount', 'when', 'more'],
   loan: ['what', 'wallet', 'who', 'amount', 'when', 'more'],
 };
@@ -89,10 +89,17 @@ export const FORM_VALIDATION: Record<FormKind, readonly ValidationRule[]> = {
     },
     (ctx) => {
       if (ctx.expenseSource === 'on_behalf_of') {
-        if (!ctx.onBehalfOfPerson.trim()) {
+        if (ctx.splitPeopleCount === 0 && !ctx.splitPersonInput.trim() && !ctx.onBehalfOfPerson.trim()) {
           return {
             title: 'Select Person',
-            message: 'Enter or select who you are buying this on behalf of.',
+            message: 'Add at least one person you are buying this on behalf of.',
+            focusSheet: 'iou',
+          };
+        }
+        if (ctx.splitTotalOwedByOthers > ctx.parsedAmount + 0.01) {
+          return {
+            title: 'Shares Exceed Total',
+            message: 'The sum of shares cannot exceed the total expense amount.',
             focusSheet: 'iou',
           };
         }

@@ -42,6 +42,7 @@ import { WalletField } from './transaction/WalletField';
 import { WhatField } from './transaction/WhatField';
 import { WhenField } from './transaction/WhenField';
 import { MoreSection } from './transaction/MoreSection';
+import { ContactPickerOverlay } from './transaction/ContactPickerModal';
 
 interface TransactionDetailsModalProps {
   visible: boolean;
@@ -288,6 +289,12 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
     setCurrency,
     currencyPickerVisible,
     setCurrencyPickerVisible,
+    contactPickerVisible,
+    setContactPickerVisible,
+    phoneContacts,
+    loadingContacts,
+    loadPhoneContactsInApp,
+    handleSelectPhoneContact,
     categorySheetVisible,
     setCategorySheetVisible,
     cameraVisible,
@@ -380,7 +387,17 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      onRequestClose={() => {
+        if (contactPickerVisible) {
+          setContactPickerVisible(false);
+          return;
+        }
+        onClose();
+      }}
+    >
       <View
         style={[
           styles.container,
@@ -850,6 +867,20 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
             </View>
           </View>
         )}
+
+        {/* IN-APP SEARCHABLE CONTACTS PICKER (NEVER LEAVES APP) */}
+        <ContactPickerOverlay
+          visible={contactPickerVisible}
+          contacts={phoneContacts}
+          loading={loadingContacts}
+          theme={theme}
+          topInset={topInset}
+          bottomInset={bottomInset}
+          keyboardHeight={keyboardHeight}
+          onSelect={handleSelectPhoneContact}
+          onRefresh={() => loadPhoneContactsInApp(true)}
+          onClose={() => setContactPickerVisible(false)}
+        />
       </View>
     </Modal>
   );

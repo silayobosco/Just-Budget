@@ -163,9 +163,8 @@ export const WhoField: React.FC<WhoFieldProps> = ({
   // 1. EXPENSE: Paid by (Me / They paid full / Me + others) + Split
   if (formKind === 'expense') {
     const parsedAmt = parseCleanNumber(amountStr) || 0;
-    const otherKnownContacts = knownDebtPeople.filter(
-      (n) => !peopleYouOwe.some((p) => p.name.toLowerCase() === n.toLowerCase())
-    );
+    const isOnBehalfOf = expenseSource === 'on_behalf_of';
+    const selectedNames = splitPeople.map((p) => p.name);
     return (
       <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.divider }]}>
         <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>PAID BY</Text>
@@ -198,6 +197,7 @@ export const WhoField: React.FC<WhoFieldProps> = ({
                   } else if (opt.key === 'on_behalf_of') {
                     setSplitEnabled(false);
                     setSettleIouEnabled(false);
+                    setSplitIncludeMe(false);
                     setActiveSheet('iou');
                   } else {
                     setSplitEnabled(false);
@@ -229,115 +229,52 @@ export const WhoField: React.FC<WhoFieldProps> = ({
           })}
         </View>
 
-        {expenseSource === 'on_behalf_of' && (
-          <View style={{ marginTop: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.divider, gap: 8 }}>
-            <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>
-              ON BEHALF OF (PASS-THROUGH)
-            </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <TextInput
-                style={{
-                  flex: 1,
-                  borderWidth: 1,
-                  borderColor: onBehalfOfPerson.trim() ? theme.primary : theme.divider,
-                  backgroundColor: theme.pillBg,
-                  color: theme.onSurface,
-                  borderRadius: M3Shape.small,
-                  paddingHorizontal: 10,
-                  paddingVertical: 8,
-                  fontSize: 13.5,
-                  fontWeight: '700',
-                }}
-                placeholder="Who are you buying this for? (e.g. James)"
-                placeholderTextColor={theme.onSurfaceVariant}
-                value={onBehalfOfPerson}
-                onChangeText={setOnBehalfOfPerson}
+        {expenseSource !== 'wallet' && (
+          <View style={{ marginTop: 4, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.divider, gap: 8 }}>
+            <TouchableOpacity
+              style={styles.accordionHeader}
+              onPress={() => {
+                animateLayout();
+                const next = activeSheet === 'iou' ? null : 'iou';
+                if (next) Keyboard.dismiss();
+                setActiveSheet(next);
+              }}
+              activeOpacity={0.7}
+            >
+              <View style={styles.accordionTitleCol}>
+                <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>
+                  {isOnBehalfOf ? 'ON BEHALF OF (PASS-THROUGH)' : 'WHO DO YOU OWE?'}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 13,
+                    fontWeight: '700',
+                    color: selectedNames.length > 0 ? theme.onSurface : theme.onSurfaceVariant,
+                  }}
+                  numberOfLines={1}
+                >
+                  {selectedNames.length > 0
+                    ? `${selectedNames.join(', ')}${splitSummary.totalOwedByOthers > 0 ? `  •  ${formatCurrency(splitSummary.totalOwedByOthers, currency)}` : ''}`
+                    : isOnBehalfOf
+                      ? 'Tap to select who this is for'
+                      : 'Tap to add person(s)'}
+                </Text>
+              </View>
+              <MaterialCommunityIcons
+                name={activeSheet === 'iou' ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={theme.onSurfaceVariant}
               />
-              <TouchableOpacity
-                onPress={() => handlePickFromContacts((name: string) => setOnBehalfOfPerson(name))}
-                activeOpacity={0.75}
-                accessibilityRole="button"
-                accessibilityLabel="Pick person from phone contacts"
-                style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: M3Shape.small,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: theme.primaryContainer,
-                  borderWidth: 1,
-                  borderColor: theme.primary + '55',
-                }}
-              >
-                <MaterialCommunityIcons
-                  name="account-box-outline"
-                  size={20}
-                  color={theme.onPrimaryContainer}
-                />
-              </TouchableOpacity>
-            </View>
+            </TouchableOpacity>
 
-            {(peopleYouOwe.length > 0 || otherKnownContacts.length > 0) && (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                {peopleYouOwe.map((p) => {
-                  const selected = onBehalfOfPerson.trim().toLowerCase() === p.name.toLowerCase();
-                  return (
-                    <TouchableOpacity
-                      key={`owe-${p.name}`}
-                      onPress={() => setOnBehalfOfPerson(p.name)}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 4,
-                        paddingHorizontal: 10,
-                        paddingVertical: 5,
-                        borderRadius: M3Shape.full,
-                        backgroundColor: selected ? theme.primary : theme.primaryContainer,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 11.5,
-                          fontWeight: '800',
-                          color: selected ? theme.onPrimary : theme.onPrimaryContainer,
-                        }}
-                      >
-                        {p.name} • Credit {formatCurrency(p.totalOwe, currency)}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-                {otherKnownContacts.slice(0, 6).map((name) => {
-                  const selected = onBehalfOfPerson.trim().toLowerCase() === name.toLowerCase();
-                  return (
-                    <TouchableOpacity
-                      key={`known-${name}`}
-                      onPress={() => setOnBehalfOfPerson(name)}
-                      style={{
-                        paddingHorizontal: 10,
-                        paddingVertical: 5,
-                        borderRadius: M3Shape.full,
-                        backgroundColor: selected ? theme.primary : theme.pillBg,
-                        borderWidth: 1,
-                        borderColor: selected ? theme.primary : theme.divider,
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 11.5,
-                          fontWeight: '700',
-                          color: selected ? theme.onPrimary : theme.onSurface,
-                        }}
-                      >
-                        {name}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
+            {activeSheet !== 'iou' && splitPeople.length > 0 && (
+              <SelectedSplitPeopleList form={form} theme={theme} forExpense={true} />
+            )}
+            {activeSheet === 'iou' && (
+              <PeopleSplitEditor form={form} theme={theme} forExpense={true} />
             )}
 
-            {onBehalfOfPerson.trim().length > 0 && (
+            {isOnBehalfOf && splitPeople.length > 0 && (
               <View
                 style={{
                   paddingHorizontal: 10,
@@ -359,51 +296,10 @@ export const WhoField: React.FC<WhoFieldProps> = ({
                 </View>
                 <Text style={{ fontSize: 11, color: theme.onSuccessContainer, opacity: 0.9 }}>
                   {parsedAmt <= 0
-                    ? `Enter an amount to deduct from ${selectedWallet?.name || 'wallet'} and adjust ${onBehalfOfPerson.trim()}'s balance.`
-                    : onBehalfOfSummary.totalYouOwe > 0 && onBehalfOfSummary.newLentAmount <= 0.009
-                      ? `Deducts ${formatCurrency(parsedAmt, currency)} from ${selectedWallet?.name || 'wallet'} • Reduces what you owe ${onBehalfOfPerson.trim()} to ${formatCurrency(onBehalfOfSummary.remainingYouOwe, currency)}.`
-                      : onBehalfOfSummary.offsetAmount > 0.009
-                        ? `Deducts ${formatCurrency(parsedAmt, currency)} from ${selectedWallet?.name || 'wallet'} • Clears ${formatCurrency(onBehalfOfSummary.offsetAmount, currency)} owed to ${onBehalfOfPerson.trim()} + they'll owe you ${formatCurrency(onBehalfOfSummary.newLentAmount, currency)}.`
-                        : `Deducts ${formatCurrency(parsedAmt, currency)} from ${selectedWallet?.name || 'wallet'} • Records ${formatCurrency(parsedAmt, currency)} loan owed by ${onBehalfOfPerson.trim()}.`}
+                    ? `Deducts from ${selectedWallet?.name || 'wallet'} and offsets credit or records a loan for ${selectedNames.join(', ')}.`
+                    : `Deducts ${formatCurrency(parsedAmt, currency)} from ${selectedWallet?.name || 'wallet'} • Offsets credit owed to ${selectedNames.join(', ')} first, then records any extra as a loan.`}
                 </Text>
               </View>
-            )}
-          </View>
-        )}
-
-        {expenseSource !== 'wallet' && expenseSource !== 'on_behalf_of' && (
-          <View style={{ marginTop: 4, paddingTop: 10, borderTopWidth: 1, borderTopColor: theme.divider, gap: 8 }}>
-            <TouchableOpacity
-              style={styles.accordionHeader}
-              onPress={() => {
-                animateLayout();
-                const next = activeSheet === 'iou' ? null : 'iou';
-                if (next) Keyboard.dismiss();
-                setActiveSheet(next);
-              }}
-              activeOpacity={0.7}
-            >
-              <View style={styles.accordionTitleCol}>
-                <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>
-                  WHO DO YOU OWE?
-                </Text>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: splitPeople.length > 0 ? theme.onSurface : theme.onSurfaceVariant }} numberOfLines={1}>
-                  {splitPeople.length > 0
-                    ? `${splitPeople.map((p) => p.name).join(', ')}${splitSummary.totalOwedByOthers > 0 ? `  •  ${formatCurrency(splitSummary.totalOwedByOthers, currency)}` : ''}`
-                    : 'Tap to add person(s)'}
-                </Text>
-              </View>
-              <MaterialCommunityIcons
-                name={activeSheet === 'iou' ? 'chevron-up' : 'chevron-down'}
-                size={20}
-                color={theme.onSurfaceVariant}
-              />
-            </TouchableOpacity>
-            {activeSheet !== 'iou' && splitPeople.length > 0 && (
-              <SelectedSplitPeopleList form={form} theme={theme} forExpense={true} />
-            )}
-            {activeSheet === 'iou' && (
-              <PeopleSplitEditor form={form} theme={theme} forExpense={true} />
             )}
           </View>
         )}

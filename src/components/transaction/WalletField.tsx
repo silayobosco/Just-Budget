@@ -283,7 +283,12 @@ export const WalletField: React.FC<WalletFieldProps> = ({
                       }
                       const needsCategory =
                         (formKind === 'expense' || formKind === 'income') && !form.selectedCategoryId;
-                      setActiveSheet(needsCategory ? 'category' : null);
+                      if (needsCategory) {
+                        setActiveSheet('category');
+                      } else {
+                        setActiveSheet(null);
+                        setTimeout(focusAmountInput, 120);
+                      }
                     }}
                     activeOpacity={0.7}
                   >

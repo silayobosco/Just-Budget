@@ -157,7 +157,10 @@ export const WhatField: React.FC<WhatFieldProps> = ({
                         if (subs.length > 0) {
                           setExpandedCategoryId(cat.id);
                         } else {
-                          setActiveSheet(null);
+                          const openWalletNext =
+                            (formKind === 'expense' && form.expenseSource !== 'borrowed_full') ||
+                            formKind === 'income';
+                          setActiveSheet(openWalletNext ? 'wallet' : null);
                         }
                       }}
                       activeOpacity={0.7}
@@ -235,7 +238,10 @@ export const WhatField: React.FC<WhatFieldProps> = ({
                               } else if (currentType === 'income') {
                                 setLastIncomeSubId(nextSubId);
                               }
-                              setActiveSheet(null);
+                              const openWalletNext =
+                                (formKind === 'expense' && form.expenseSource !== 'borrowed_full') ||
+                                formKind === 'income';
+                              setActiveSheet(openWalletNext ? 'wallet' : null);
                             }}
                             activeOpacity={0.7}
                           >

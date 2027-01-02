@@ -658,10 +658,13 @@ export const BudgetProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const lentTotal = debts
           .filter((d) => d.origin_transaction_id === tx.id && d.type === 'lent')
           .reduce((sum, d) => sum + (d.amount || 0), 0);
+        const borrowedTotal = debts
+          .filter((d) => d.origin_transaction_id === tx.id && d.type === 'borrowed')
+          .reduce((sum, d) => sum + (d.amount || 0), 0);
         const settledTotal = debtSettlements
           .filter((s) => s.transaction_id === tx.id)
           .reduce((sum, s) => sum + (s.applied_amount || 0), 0);
-        return Math.max(0, Math.round((raw - lentTotal - settledTotal) * 100) / 100);
+        return Math.max(0, Math.round((raw - lentTotal - borrowedTotal - settledTotal) * 100) / 100);
       }
       if (tx.type === 'income') {
         const repaidTotal = debtSettlements
