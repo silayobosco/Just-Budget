@@ -70,6 +70,7 @@ export const WhoField: React.FC<WhoFieldProps> = ({
     setActiveSheet,
     animateLayout,
     focusAmountInput,
+    handlePickFromContacts,
   } = form;
 
   const renderSettlementValidator = () => {
@@ -232,23 +233,48 @@ export const WhoField: React.FC<WhoFieldProps> = ({
             <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>
               ON BEHALF OF (PASS-THROUGH)
             </Text>
-            <TextInput
-              style={{
-                borderWidth: 1,
-                borderColor: onBehalfOfPerson.trim() ? theme.primary : theme.divider,
-                backgroundColor: theme.pillBg,
-                color: theme.onSurface,
-                borderRadius: M3Shape.small,
-                paddingHorizontal: 10,
-                paddingVertical: 8,
-                fontSize: 13.5,
-                fontWeight: '700',
-              }}
-              placeholder="Who are you buying this for? (e.g. James)"
-              placeholderTextColor={theme.onSurfaceVariant}
-              value={onBehalfOfPerson}
-              onChangeText={setOnBehalfOfPerson}
-            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TextInput
+                style={{
+                  flex: 1,
+                  borderWidth: 1,
+                  borderColor: onBehalfOfPerson.trim() ? theme.primary : theme.divider,
+                  backgroundColor: theme.pillBg,
+                  color: theme.onSurface,
+                  borderRadius: M3Shape.small,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  fontSize: 13.5,
+                  fontWeight: '700',
+                }}
+                placeholder="Who are you buying this for? (e.g. James)"
+                placeholderTextColor={theme.onSurfaceVariant}
+                value={onBehalfOfPerson}
+                onChangeText={setOnBehalfOfPerson}
+              />
+              <TouchableOpacity
+                onPress={() => handlePickFromContacts((name: string) => setOnBehalfOfPerson(name))}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel="Pick person from phone contacts"
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: M3Shape.small,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: theme.primaryContainer,
+                  borderWidth: 1,
+                  borderColor: theme.primary + '55',
+                }}
+              >
+                <MaterialCommunityIcons
+                  name="account-box-outline"
+                  size={20}
+                  color={theme.onPrimaryContainer}
+                />
+              </TouchableOpacity>
+            </View>
 
             {(peopleYouOwe.length > 0 || otherKnownContacts.length > 0) && (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>

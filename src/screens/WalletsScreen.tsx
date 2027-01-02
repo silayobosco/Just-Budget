@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useBudget, getWalletSpendableBalance } from '../context/BudgetContext';
 import { lightTheme, darkTheme, M3Shape, M3Elevation } from '../theme';
-import { Wallet, Transaction, BillFrequency, RecurrenceEndType } from '../types';
+import { Wallet, Transaction, BillFrequency, RecurrenceEndType, DebtItem } from '../types';
 import { formatCurrency, formatTypingNumber, parseCleanNumber } from '../utils/format';
 import { TransactionDetailModal } from '../components/TransactionDetailModal';
 import { TransactionDetailsModal } from '../components/TransactionDetailsModal';
@@ -39,6 +39,7 @@ export const WalletsScreen: React.FC = () => {
     categories,
     budgets,
     debts,
+    deleteDebt,
     allCycles,
     currentCycle,
     addTransaction,
@@ -61,6 +62,7 @@ export const WalletsScreen: React.FC = () => {
   // Selected Wallet Detail & Transaction Viewer States
   const [selectedWallet, setSelectedWallet] = useState<Wallet | null>(null);
   const [viewingTransaction, setViewingTransaction] = useState<Transaction | null>(null);
+  const [viewingDebt, setViewingDebt] = useState<DebtItem | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [editModalVisible, setEditModalVisible] = useState(false);
 
@@ -192,22 +194,53 @@ export const WalletsScreen: React.FC = () => {
     return 0;
   };
 
-  // All paid transactions belonging to the currently viewed wallet (unfiltered by cycle/type/search)
+  // All paid transactions (plus standalone wallet loans) belonging to the currently viewed wallet
   const allWalletPaidTransactions = useMemo(() => {
     if (!currentSelectedWallet) return [];
-    return transactions
+    const walletTxs = transactions.filter(
+      (t) =>
+        t.is_paid !== false &&
+        (t.wallet_id === currentSelectedWallet.id || t.to_wallet_id === currentSelectedWallet.id)
+    );
+
+    const loansOutCat = categories.find((c) => c.id === 'cat-loans-out');
+    const loansInCat = categories.find((c) => c.id === 'cat-loans-in');
+    const lentSubId = loansOutCat?.subcategories?.find((s) => s.name.toLowerCase() === 'lent out')?.id;
+    const borrowedSubId = loansInCat?.subcategories?.find((s) => s.name.toLowerCase() === 'borrowed')?.id;
+
+    const standaloneLoanTxs: Transaction[] = debts
       .filter(
-        (t) =>
-          t.is_paid !== false &&
-          (t.wallet_id === currentSelectedWallet.id || t.to_wallet_id === currentSelectedWallet.id)
+        (d) =>
+          d.wallet_id === currentSelectedWallet.id &&
+          !d.origin_transaction_id &&
+          (d.amount || 0) > 0
       )
-      .sort((a, b) => {
-        if (a.date !== b.date) return b.date.localeCompare(a.date);
-        const timeA = a.time || '';
-        const timeB = b.time || '';
-        return timeB.localeCompare(timeA);
+      .map((d) => {
+        const isLent = d.type === 'lent';
+        const prefix = isLent ? `Lent to ${d.person_name}` : `Borrowed from ${d.person_name}`;
+        return {
+          id: `__debt__:${d.id}`,
+          wallet_id: currentSelectedWallet.id,
+          category_id: isLent ? 'cat-loans-out' : 'cat-loans-in',
+          subcategory_id: isLent ? lentSubId : borrowedSubId,
+          type: isLent ? 'expense' : 'income',
+          amount: d.amount,
+          base_amount: d.amount,
+          currency: d.currency || currentSelectedWallet.currency || settings.base_currency,
+          date: d.date,
+          is_paid: true,
+          note: d.note ? `${prefix} • ${d.note}` : prefix,
+          created_at: d.created_at,
+        };
       });
-  }, [transactions, currentSelectedWallet]);
+
+    return [...walletTxs, ...standaloneLoanTxs].sort((a, b) => {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      const timeA = a.time || '';
+      const timeB = b.time || '';
+      return timeB.localeCompare(timeA);
+    });
+  }, [transactions, debts, categories, currentSelectedWallet, settings.base_currency]);
 
   // Period-scoped transactions (for Opening / Inflow / Outflow / Closing balance stats)
   const periodWalletTransactions = useMemo(() => {
@@ -295,14 +328,23 @@ export const WalletsScreen: React.FC = () => {
     }
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const txType: 'expense' | 'income' = diff < 0 ? 'expense' : 'income';
+    const miscCat =
+      categories.find((c) => c.id === (txType === 'expense' ? 'cat-misc-out' : 'cat-misc-in')) ||
+      categories.find((c) => c.type === txType && c.name.toLowerCase() === 'miscellaneous');
+    const resolutionSub = miscCat?.subcategories?.find(
+      (s) => s.name.toLowerCase() === 'wallet resolution'
+    );
     await addTransaction({
       wallet_id: currentSelectedWallet.id,
-      type: diff < 0 ? 'expense' : 'income',
+      type: txType,
+      category_id: miscCat?.id,
+      subcategory_id: resolutionSub?.id,
       amount: Math.abs(diff),
       currency: currentSelectedWallet.currency || settings.base_currency,
       date: todayStr,
       is_paid: true,
-      note: 'Balance reconciliation adjustment',
+      note: 'Wallet resolution adjustment',
     });
     setReconcileModalVisible(false);
   };
@@ -1851,7 +1893,19 @@ export const WalletsScreen: React.FC = () => {
                       <TouchableOpacity
                         key={tx.id}
                         style={[styles.detailTxItem, { backgroundColor: theme.cardBg, borderColor: theme.divider }]}
-                        onPress={() => setViewingTransaction(tx)}
+                        onPress={() => {
+                          if (tx.id.startsWith('__debt__:')) {
+                            const debtId = tx.id.slice('__debt__:'.length);
+                            const matched = debts.find((d) => d.id === debtId);
+                            if (matched) {
+                              setViewingTransaction(null);
+                              setViewingDebt(matched);
+                            }
+                            return;
+                          }
+                          setViewingDebt(null);
+                          setViewingTransaction(tx);
+                        }}
                         activeOpacity={0.7}
                       >
                         <View
@@ -2108,18 +2162,26 @@ export const WalletsScreen: React.FC = () => {
 
       {/* TRANSACTION FULL DETAILS MODAL */}
       <TransactionDetailModal
-        visible={Boolean(viewingTransaction)}
+        visible={Boolean(viewingTransaction || viewingDebt)}
         transaction={viewingTransaction}
+        debt={viewingDebt}
         categories={categories}
         wallets={wallets}
         recurringBills={recurringBills}
         theme={theme}
         baseCurrency={settings.base_currency}
-        onClose={() => setViewingTransaction(null)}
+        onClose={() => {
+          setViewingTransaction(null);
+          setViewingDebt(null);
+        }}
         onEdit={handleStartEdit}
         onDelete={async (id) => {
           await deleteTransaction(id);
           setViewingTransaction(null);
+        }}
+        onDeleteDebt={async (id) => {
+          await deleteDebt(id);
+          setViewingDebt(null);
         }}
       />
 

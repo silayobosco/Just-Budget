@@ -761,7 +761,7 @@ export function useTransactionForm({
     if (!rawName) setSplitPersonInput('');
   };
 
-  const handlePickFromContacts = async () => {
+  const handlePickFromContacts = async (onPicked?: ((name: string) => void) | unknown) => {
     try {
       const { status, canAskAgain } = await Contacts.requestPermissionsAsync();
       if (status !== 'granted') {
@@ -793,8 +793,12 @@ export function useTransactionForm({
         }
         if (displayName) {
           animateLayout();
-          handleAddSplitPerson(displayName);
-          setIouPersonName(displayName);
+          if (typeof onPicked === 'function') {
+            onPicked(displayName);
+          } else {
+            handleAddSplitPerson(displayName);
+            setIouPersonName(displayName);
+          }
         }
       }
     } catch (err: any) {

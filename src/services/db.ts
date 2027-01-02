@@ -249,6 +249,34 @@ export const initDatabase = async () => {
   } catch (err) {
     console.warn('Legacy loan categorization migration warning:', err);
   }
+
+  // Retroactively categorize uncategorized wallet reconciliation transactions under Miscellaneous > Wallet Resolution
+  try {
+    const expSub = db.getFirstSync<{ id: string }>(
+      `SELECT id FROM subcategories WHERE category_id = 'cat-misc-out' AND LOWER(name) = 'wallet resolution' LIMIT 1`
+    );
+    const incSub = db.getFirstSync<{ id: string }>(
+      `SELECT id FROM subcategories WHERE category_id = 'cat-misc-in' AND LOWER(name) = 'wallet resolution' LIMIT 1`
+    );
+    db.runSync(
+      `UPDATE transactions
+       SET category_id = 'cat-misc-out', subcategory_id = ?
+       WHERE (category_id IS NULL OR category_id = '' OR category_id = 'cat-anonymous-out')
+         AND type = 'expense'
+         AND (note LIKE '%Balance reconciliation%' OR note LIKE '%Wallet resolution%')`,
+      [expSub?.id || null]
+    );
+    db.runSync(
+      `UPDATE transactions
+       SET category_id = 'cat-misc-in', subcategory_id = ?
+       WHERE (category_id IS NULL OR category_id = '' OR category_id = 'cat-anonymous-in')
+         AND type = 'income'
+         AND (note LIKE '%Balance reconciliation%' OR note LIKE '%Wallet resolution%')`,
+      [incSub?.id || null]
+    );
+  } catch (err) {
+    console.warn('Legacy wallet resolution categorization migration warning:', err);
+  }
   const currSetting = db.getFirstSync<{ value: string }>(`SELECT value FROM settings WHERE key = 'base_currency'`);
   ensureDefaultWallets(db, currSetting?.value || 'TZS');
 
@@ -359,6 +387,14 @@ export const DEFAULT_EXPENSE_CATEGORIES: {
     exclude_from_analytics: 1,
     subs: ['Lent Out', 'Debt Repaid', 'Split Settled'],
   },
+  {
+    id: 'cat-misc-out',
+    name: 'Miscellaneous',
+    type: 'expense',
+    icon: 'dots-horizontal-circle-outline',
+    color: '#64748B',
+    subs: ['Wallet Resolution', 'Untracked'],
+  },
 ];
 
 export const ensureDefaultExpenseCategories = (db: SQLite.SQLiteDatabase) => {
@@ -466,6 +502,14 @@ export const DEFAULT_INCOME_CATEGORIES: {
     color: '#10B981',
     exclude_from_analytics: 1,
     subs: ['Borrowed', 'Loan Collected', 'Split Received'],
+  },
+  {
+    id: 'cat-misc-in',
+    name: 'Miscellaneous',
+    type: 'income',
+    icon: 'dots-horizontal-circle-outline',
+    color: '#64748B',
+    subs: ['Wallet Resolution', 'Untracked'],
   },
 ];
 
