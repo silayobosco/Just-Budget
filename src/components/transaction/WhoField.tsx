@@ -14,7 +14,7 @@ import { formatCurrency, formatTypingNumber, parseCleanNumber } from '../../util
 import { M3Shape } from '../../theme';
 import { transactionFormStyles as styles } from './styles';
 import { TransactionFormState } from './useTransactionForm';
-import { PeopleSplitEditor } from './PeopleSplitEditor';
+import { PeopleSplitEditor, SelectedSplitPeopleList } from './PeopleSplitEditor';
 
 interface WhoFieldProps {
   form: TransactionFormState;
@@ -66,6 +66,7 @@ export const WhoField: React.FC<WhoFieldProps> = ({
     iouAction,
     iouPersonName,
     setIouPersonName,
+    iouIncludeMyShare,
     activeSheet,
     setActiveSheet,
     animateLayout,
@@ -398,6 +399,9 @@ export const WhoField: React.FC<WhoFieldProps> = ({
                 color={theme.onSurfaceVariant}
               />
             </TouchableOpacity>
+            {activeSheet !== 'iou' && splitPeople.length > 0 && (
+              <SelectedSplitPeopleList form={form} theme={theme} forExpense={true} />
+            )}
             {activeSheet === 'iou' && (
               <PeopleSplitEditor form={form} theme={theme} forExpense={true} />
             )}
@@ -484,6 +488,56 @@ export const WhoField: React.FC<WhoFieldProps> = ({
             color={theme.onSurfaceVariant}
           />
         </TouchableOpacity>
+
+        {/* Collapsed vertical list: reveal selected people/loans in the exact same style */}
+        {activeSheet !== 'iou' && iouAction !== 'settle' && splitPeople.length > 0 && (
+          <SelectedSplitPeopleList form={form} theme={theme} forExpense={false} />
+        )}
+        {activeSheet !== 'iou' && iouAction === 'settle' && selectedDebts.length > 0 && (
+          <View style={{ gap: 6, marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.divider }}>
+            {selectedDebts.map((debt) => {
+              const rem = Math.max(0, debt.amount - (debt.paid_amount || 0));
+              return (
+                <View
+                  key={`collapsed-settle-${debt.id}`}
+                  style={[
+                    styles.walletSheetRow,
+                    {
+                      backgroundColor: iouContainer,
+                      borderColor: iouAccent,
+                      paddingVertical: 7,
+                    },
+                  ]}
+                >
+                  <View style={styles.walletSheetLeft}>
+                    <MaterialCommunityIcons name="account-check-outline" size={16} color={iouAccent} />
+                    <Text
+                      style={[styles.walletSheetName, { color: onIouContainer, fontWeight: '700' }]}
+                      numberOfLines={1}
+                    >
+                      {debt.person_name}
+                    </Text>
+                  </View>
+                  <View style={styles.walletSheetRight}>
+                    <Text style={[styles.walletSheetBal, { color: iouAccent, fontWeight: '800' }]}>
+                      {formatCurrency(rem, debt.currency || currency)}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => {
+                        animateLayout();
+                        toggleSelectedDebtId(debt.id);
+                      }}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                      accessibilityLabel={`Deselect ${debt.person_name}`}
+                    >
+                      <MaterialCommunityIcons name="close-circle" size={18} color={theme.error} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
 
         {activeSheet === 'iou' && (
           <View style={[styles.sheetListWrap, { borderTopColor: theme.divider }]}>
@@ -676,6 +730,9 @@ export const SplitSettleField: React.FC<WhoFieldProps> = ({
                 color={theme.onSurfaceVariant}
               />
             </TouchableOpacity>
+            {activeSheet !== 'iou' && splitPeople.length > 0 && (
+              <SelectedSplitPeopleList form={form} theme={theme} forExpense={true} />
+            )}
             {activeSheet === 'iou' && (
               <PeopleSplitEditor form={form} theme={theme} forExpense={true} />
             )}

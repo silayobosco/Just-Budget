@@ -785,3 +785,193 @@ export const PeopleSplitEditor: React.FC<PeopleSplitEditorProps> = ({
     </View>
   );
 };
+
+/**
+ * Compact vertical list of currently selected people with editable share amounts & remove button,
+ * rendered when the People card is collapsed so shares stay visible and editable across Out, In, and Loan.
+ */
+export const SelectedSplitPeopleList: React.FC<{
+  form: TransactionFormState;
+  theme: any;
+  forExpense?: boolean;
+}> = ({ form, theme, forExpense = false }) => {
+  const {
+    iouAction,
+    iouIncludeMyShare,
+    setIouIncludeMyShare,
+    iouMyShareStr,
+    setIouMyShareStr,
+    splitIncludeMe,
+    setSplitIncludeMe,
+    splitPeople,
+    setSplitPeople,
+    splitSummary,
+    amountStr,
+    animateLayout,
+  } = form;
+
+  if (splitPeople.length === 0) return null;
+
+  const includeMe = forExpense ? splitIncludeMe : iouIncludeMyShare;
+  const accent = theme.primary;
+  const container = theme.primaryContainer;
+  const onContainer = theme.onPrimaryContainer;
+  const totalAmt = parseCleanNumber(amountStr) || 0;
+  const singleMyShareVal =
+    iouMyShareStr.trim() !== ''
+      ? parseCleanNumber(iouMyShareStr) || 0
+      : Math.round((totalAmt / 2) * 100) / 100;
+
+  return (
+    <View style={{ gap: 6, marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.divider }}>
+      {includeMe && (
+        <View
+          style={[
+            styles.walletSheetRow,
+            {
+              backgroundColor: container,
+              borderColor: accent,
+              paddingVertical: 7,
+            },
+          ]}
+        >
+          <View style={styles.walletSheetLeft}>
+            <MaterialCommunityIcons name="account-check-outline" size={16} color={accent} />
+            <Text style={[styles.walletSheetName, { color: onContainer, fontWeight: '700' }]} numberOfLines={1}>
+              Me
+            </Text>
+          </View>
+          <View style={styles.walletSheetRight}>
+            <TextInput
+              style={[
+                styles.taxInput,
+                {
+                  color: theme.onSurface,
+                  backgroundColor: theme.surface,
+                  borderColor: theme.divider,
+                  minWidth: 96,
+                  paddingVertical: 6,
+                  fontSize: 12.5,
+                },
+              ]}
+              placeholder={
+                (!forExpense && splitPeople.length === 1 && iouAction === 'lent'
+                  ? singleMyShareVal
+                  : splitSummary.yourShare) > 0
+                  ? formatTypingNumber(
+                      (
+                        !forExpense && splitPeople.length === 1 && iouAction === 'lent'
+                          ? singleMyShareVal
+                          : splitSummary.yourShare
+                      ).toString()
+                    )
+                  : '0'
+              }
+              placeholderTextColor={theme.onSurfaceVariant}
+              keyboardType={Platform.OS === 'android' ? 'numeric' : 'decimal-pad'}
+              editable={!forExpense && splitPeople.length === 1 && iouAction === 'lent'}
+              value={
+                !forExpense && splitPeople.length === 1 && iouAction === 'lent'
+                  ? iouMyShareStr
+                  : splitSummary.yourShare > 0
+                    ? formatTypingNumber(splitSummary.yourShare.toString())
+                    : ''
+              }
+              onChangeText={(txt) => {
+                if (!forExpense && splitPeople.length === 1 && iouAction === 'lent') {
+                  setIouMyShareStr(formatTypingNumber(txt));
+                }
+              }}
+            />
+            <TouchableOpacity
+              onPress={() => {
+                animateLayout();
+                if (forExpense) setSplitIncludeMe(false);
+                else {
+                  setIouIncludeMyShare(false);
+                  setSplitIncludeMe(false);
+                }
+              }}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              accessibilityLabel="Remove Me from split"
+            >
+              <MaterialCommunityIcons name="close-circle" size={18} color={theme.error} />
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+      {splitPeople.map((p, idx) => {
+        const resolvedShare =
+          !forExpense &&
+          splitPeople.length === 1 &&
+          iouAction === 'lent' &&
+          includeMe &&
+          !p.customAmount?.trim()
+            ? Math.max(0, Math.round((totalAmt - singleMyShareVal) * 100) / 100)
+            : splitSummary.resolved[idx]?.share || 0;
+
+        return (
+          <View
+            key={`collapsed-person-${p.name}`}
+            style={[
+              styles.walletSheetRow,
+              {
+                backgroundColor: container,
+                borderColor: accent,
+                paddingVertical: 7,
+              },
+            ]}
+          >
+            <View style={styles.walletSheetLeft}>
+              <MaterialCommunityIcons name="account-check-outline" size={16} color={accent} />
+              <Text
+                style={[styles.walletSheetName, { color: onContainer, fontWeight: '700' }]}
+                numberOfLines={1}
+              >
+                {p.name}
+              </Text>
+            </View>
+            <View style={styles.walletSheetRight}>
+              <TextInput
+                style={[
+                  styles.taxInput,
+                  {
+                    color: theme.onSurface,
+                    backgroundColor: theme.surface,
+                    borderColor: theme.divider,
+                    minWidth: 96,
+                    paddingVertical: 6,
+                    fontSize: 12.5,
+                  },
+                ]}
+                placeholder={
+                  resolvedShare > 0 ? formatTypingNumber(resolvedShare.toString()) : '0'
+                }
+                placeholderTextColor={theme.onSurfaceVariant}
+                keyboardType={Platform.OS === 'android' ? 'numeric' : 'decimal-pad'}
+                editable={true}
+                value={p.customAmount || ''}
+                onChangeText={(txt) => {
+                  const val = formatTypingNumber(txt);
+                  setSplitPeople((prev) =>
+                    prev.map((item, i) => (i === idx ? { ...item, customAmount: val } : item))
+                  );
+                }}
+              />
+              <TouchableOpacity
+                onPress={() => {
+                  animateLayout();
+                  setSplitPeople((prev) => prev.filter((_, i) => i !== idx));
+                }}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                accessibilityLabel={`Remove ${p.name}`}
+              >
+                <MaterialCommunityIcons name="close-circle" size={18} color={theme.error} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+};

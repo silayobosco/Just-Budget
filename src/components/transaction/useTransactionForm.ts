@@ -152,7 +152,7 @@ export function useTransactionForm({
   const [iouAction, setIouAction] = useState<IouAction>('lent');
   const [iouPersonName, setIouPersonName] = useState<string>('');
   const [iouUseWallet, setIouUseWallet] = useState<boolean>(true);
-  const [iouIncludeMyShare, setIouIncludeMyShare] = useState<boolean>(true);
+  const [iouIncludeMyShare, setIouIncludeMyShare] = useState<boolean>(false);
   const [iouMyShareStr, setIouMyShareStr] = useState<string>('');
   const [iouDueDate, setIouDueDate] = useState<string>('');
   const [iouDueCalendarVisible, setIouDueCalendarVisible] = useState<boolean>(false);
@@ -354,7 +354,7 @@ export function useTransactionForm({
     setSplitEnabled(false);
     setExpenseSource(initialExpenseSource || 'wallet');
     setOnBehalfOfPerson(initialOnBehalfOfPerson || '');
-    setSplitIncludeMe(true);
+    setSplitIncludeMe(!initialIouMode);
     setSplitPeople([]);
     setSplitPersonInput('');
     if (initialSettleDebtIds && initialSettleDebtIds.length > 0) {
@@ -368,7 +368,7 @@ export function useTransactionForm({
     setIouAction(initialDebt ? initialDebt.type : initialIouAction || 'lent');
     setIouPersonName('');
     setIouUseWallet(true);
-    setIouIncludeMyShare(true);
+    setIouIncludeMyShare(false);
     setIouMyShareStr('');
     setIouDueDate('');
     setIouDueCalendarVisible(false);

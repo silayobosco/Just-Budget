@@ -488,6 +488,8 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
                       setTypeDropdownVisible(false);
                       if (opt.key === 'iou') {
                         setIsIouMode(true);
+                        setIouIncludeMyShare(false);
+                        setSplitIncludeMe(false);
                         setActiveSheet('wallet');
                         return;
                       }
@@ -563,9 +565,8 @@ export const TransactionDetailsModal: React.FC<TransactionDetailsModalProps> = (
                       onPress={() => {
                         animateLayout();
                         setIouAction(act.key);
-                        const includeByDefault = act.key === 'lent';
-                        setIouIncludeMyShare(includeByDefault);
-                        setSplitIncludeMe(includeByDefault);
+                        setIouIncludeMyShare(false);
+                        setSplitIncludeMe(false);
                       }}
                       activeOpacity={0.75}
                     >
