@@ -277,10 +277,12 @@ export const WalletField: React.FC<WalletFieldProps> = ({
                       animateLayout();
                       setIouUseWallet(true);
                       setSelectedWalletId(w.id);
+                      if (formKind === 'loan') {
+                        setActiveSheet('iou');
+                        return;
+                      }
                       const needsCategory =
-                        formKind === 'expense' || formKind === 'income'
-                          ? !form.selectedCategoryId
-                          : formKind === 'loan' && form.iouAction !== 'settle' && form.iouIncludeMyShare && !form.selectedCategoryId;
+                        (formKind === 'expense' || formKind === 'income') && !form.selectedCategoryId;
                       setActiveSheet(needsCategory ? 'category' : null);
                     }}
                     activeOpacity={0.7}

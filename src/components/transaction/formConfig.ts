@@ -16,7 +16,7 @@ export const FORM_FIELDS: Record<FormKind, readonly FormSlotKey[]> = {
   expense: ['who', 'wallet', 'what', 'amount', 'when', 'splitSettle', 'more'],
   income: ['wallet', 'what', 'amount', 'when', 'splitSettle', 'more'],
   transfer: ['wallet', 'amount', 'when', 'more'],
-  loan: ['who', 'wallet', 'what', 'amount', 'when', 'more'],
+  loan: ['what', 'wallet', 'who', 'amount', 'when', 'more'],
 };
 
 export interface ValidationContext {

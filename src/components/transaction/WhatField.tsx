@@ -24,7 +24,7 @@ export const WhatField: React.FC<WhatFieldProps> = ({
   const {
     formKind,
     iouAction,
-    iouIncludeMyShare,
+    selectedDebts,
     activeSheet,
     setActiveSheet,
     selectedCategory,
@@ -43,11 +43,19 @@ export const WhatField: React.FC<WhatFieldProps> = ({
     focusAmountInput,
   } = form;
 
-  // Hidden for Transfer, Loan Settle, or Loan when own share is excluded
+  // Hidden only for Transfer; on Loan it always shows (collapsed by default, auto-set by loan type)
   if (formKind === 'transfer') return null;
-  if (formKind === 'loan' && (iouAction === 'settle' || !iouIncludeMyShare)) return null;
 
-  const targetCatType = formKind === 'loan' ? 'expense' : currentType;
+  const targetCatType =
+    formKind === 'loan'
+      ? iouAction === 'borrowed'
+        ? 'income'
+        : iouAction === 'settle'
+          ? selectedDebts[0]?.type === 'borrowed'
+            ? 'expense'
+            : 'income'
+          : 'expense'
+      : currentType;
   const displayedCategories = categories.filter((c) => c.type === targetCatType);
 
   return (
@@ -79,7 +87,7 @@ export const WhatField: React.FC<WhatFieldProps> = ({
           </View>
           <View style={styles.accordionTitleCol}>
             <Text style={[styles.fieldLabel, { color: theme.onSurfaceVariant }]}>
-              {formKind === 'loan' ? 'CATEGORY (OPTIONAL)' : 'CATEGORY'}
+              {formKind === 'loan' ? 'CATEGORY' : 'CATEGORY'}
             </Text>
             {selectedCategory ? (
               <Text style={[styles.categoryBreadcrumbText, { color: theme.onSurface }]} numberOfLines={1}>

@@ -248,6 +248,35 @@ export function useTransactionForm({
     );
   };
 
+  // Auto-set Loans category & subcategory based on Loan Type (never auto-expanding category sheet)
+  useEffect(() => {
+    if (!visible || formKind !== 'loan') return;
+    const firstSelectedDebt = selectedDebtIds[0]
+      ? debts.find((d) => d.id === selectedDebtIds[0])
+      : undefined;
+    const isSettlingBorrowed = iouAction === 'settle' && firstSelectedDebt?.type === 'borrowed';
+    const isIncomeLoan =
+      iouAction === 'borrowed' || (iouAction === 'settle' && !isSettlingBorrowed);
+    const targetCatId = isIncomeLoan ? 'cat-loans-in' : 'cat-loans-out';
+    const targetSubName =
+      iouAction === 'lent'
+        ? 'lent out'
+        : iouAction === 'borrowed'
+          ? 'borrowed'
+          : isSettlingBorrowed
+            ? 'debt repaid'
+            : 'loan collected';
+
+    const loanCat = categories.find((c) => c.id === targetCatId);
+    if (loanCat) {
+      setSelectedCategoryId(loanCat.id);
+      const matchedSub = loanCat.subcategories?.find(
+        (s) => s.name.toLowerCase() === targetSubName
+      );
+      setSelectedSubcategoryId(matchedSub?.id || '');
+    }
+  }, [visible, formKind, iouAction, selectedDebtIds, debts, categories]);
+
   const animateLayout = () => {
     try {
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
